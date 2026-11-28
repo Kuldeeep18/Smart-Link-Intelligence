@@ -18,6 +18,7 @@ from datetime import datetime, timedelta
 from functools import wraps
 from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, Response, g
 from werkzeug.security import check_password_hash, generate_password_hash
+from config import DATABASE
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
 
@@ -84,7 +85,6 @@ def admin_required(f):
 def get_db():
     """Enhanced database connection with pooling and WAL mode"""
     if "db" not in g:
-        DATABASE = os.path.join(os.path.dirname(__file__), "smart_links.db")
         g.db = sqlite3.connect(DATABASE, check_same_thread=False, timeout=10.0)
         g.db.row_factory = sqlite3.Row
         # Enable WAL mode for better concurrent access
@@ -111,7 +111,6 @@ def execute_db(query: str, args=None):
 
 def ensure_admin_tables():
     """Ensure admin-specific tables exist"""
-    DATABASE = os.path.join(os.path.dirname(__file__), "smart_links.db")
     conn = sqlite3.connect(DATABASE)
     conn.row_factory = sqlite3.Row
     

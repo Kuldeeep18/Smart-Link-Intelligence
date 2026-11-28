@@ -11,7 +11,11 @@ from datetime import timedelta
 load_dotenv(os.path.join(os.path.dirname(__file__), '.env'))
 
 # Database Configuration
-DATABASE = os.path.join(os.path.dirname(__file__), "smart_links.db")
+# Override with the SMARTLINK_DB environment variable (e.g. in .env); defaults to
+# smart_links.db next to this file so the app works from any working directory.
+DATABASE = os.environ.get(
+    "SMARTLINK_DB", os.path.join(os.path.dirname(__file__), "smart_links.db")
+)
 
 # Session Configuration
 SESSION_COOKIE_NAME = "smartlink_session"

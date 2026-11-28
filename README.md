@@ -98,6 +98,7 @@ All optional configuration lives in `.env` (see [`.env.example`](.env.example)):
 | `EMAIL_USER` | SMTP email address for welcome emails (emails log to console if unset) |
 | `EMAIL_PASS` | SMTP app password for welcome emails |
 | `IP2LOCATION_API_KEY` | Optional IP2Location API key for detailed IP geolocation |
+| `SMARTLINK_DB` | Optional path to the SQLite database file (defaults to `smart_links.db` in the project root; use an absolute path) |
 
 ---
 

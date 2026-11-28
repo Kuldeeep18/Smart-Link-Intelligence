@@ -7,7 +7,7 @@ import hashlib
 from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, g
 from functools import wraps
 from database import query_db, execute_db
-from config import MEMBERSHIP_TIERS
+from config import DATABASE, MEMBERSHIP_TIERS
 
 # Create Blueprint for DDoS protection routes
 ddos_bp = Blueprint('ddos', __name__, url_prefix='/ddos-protection')
@@ -434,7 +434,7 @@ def ddos_link_stats(link_id):
         abort(404)
     
     # Get protection statistics
-    ddos_protection = DDoSProtection("smart_links.db")  # Use relative path
+    ddos_protection = DDoSProtection(DATABASE)
     stats = ddos_protection.get_protection_stats(link_id)
     
     # Get detailed events

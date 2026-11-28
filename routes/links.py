@@ -15,7 +15,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from decorators import login_required, login_or_admin_required
 from database import query_db, execute_db
-from config import MEMBERSHIP_TIERS, RETURNING_WINDOW_HOURS, MULTI_CLICK_THRESHOLD, UPLOAD_FOLDER, ALLOWED_EXTENSIONS
+from config import DATABASE, MEMBERSHIP_TIERS, RETURNING_WINDOW_HOURS, MULTI_CLICK_THRESHOLD, UPLOAD_FOLDER, ALLOWED_EXTENSIONS
 from utils import (
     generate_code, utcnow, get_link_password_hash, ensure_session, 
     get_client_ip, hash_value, detect_region, detect_device, 
@@ -205,7 +205,7 @@ def redirect_link(code):
     ip_hash = hash_value(ip_address)
 
     if has_ddos_protection:
-        ddos_protection = DDoSProtection("smart_links.db")
+        ddos_protection = DDoSProtection(DATABASE)
         
         # DDoS Detection - Run this BEFORE blocking to allow escalation to Level 5
         is_ddos, ddos_reason, new_protection_level = ddos_protection.detect_ddos_attack(link["id"])
@@ -384,7 +384,7 @@ def redirect_link(code):
     )
     
     # DDoS Protection & Behavioral Rules
-    ddos_protection = DDoSProtection("smart_links.db")
+    ddos_protection = DDoSProtection(DATABASE)
     ddos_rules = ddos_protection.get_link_rules(link["id"])
     
     # Get behavior rule settings (separate from security profile)
