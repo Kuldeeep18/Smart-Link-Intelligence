@@ -948,6 +948,7 @@ def analytics(code):
             returning_window_hours = RETURNING_WINDOW_HOURS
             interested_threshold = 2
             engaged_threshold = MULTI_CLICK_THRESHOLD
+        recent_cutoff = (now - timedelta(hours=returning_window_hours)).isoformat()
 
         recalculated_visits = []
         for visit in visits:
@@ -982,12 +983,12 @@ def analytics(code):
             SELECT 
                 ip_hash,
                 COUNT(*) as total_visits,
-                SUM(CASE WHEN ts >= datetime('now', '-' || ? || ' hours') THEN 1 ELSE 0 END) as recent_visits
+                SUM(CASE WHEN ts >= ? THEN 1 ELSE 0 END) as recent_visits
             FROM visits 
             WHERE link_id = ? 
             GROUP BY ip_hash
             """,
-            [returning_window_hours if behavior_rule else RETURNING_WINDOW_HOURS, link["id"]]
+            [recent_cutoff, link["id"]]
         )
 
         curious_users = 0

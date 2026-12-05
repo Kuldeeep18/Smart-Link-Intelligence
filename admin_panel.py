@@ -946,7 +946,9 @@ def analytics():
     # Date range filter
     days = int(request.args.get('days', 30))
     start_date = datetime.utcnow() - timedelta(days=days)
-    
+    start_date_iso = start_date.isoformat()
+    start_date_sql = start_date.strftime("%Y-%m-%d %H:%M:%S")
+
     # Revenue analytics
     revenue_by_day = query_db("""
         SELECT DATE(timestamp) as date, 
@@ -956,7 +958,7 @@ def analytics():
         WHERE timestamp >= ?
         GROUP BY DATE(timestamp)
         ORDER BY date DESC
-    """, [start_date.isoformat()])
+    """, [start_date_sql])
     
     # Top revenue generating users
     top_revenue_users = query_db("""
@@ -969,7 +971,7 @@ def analytics():
         GROUP BY u.id
         ORDER BY total_revenue DESC
         LIMIT 10
-    """, [start_date.isoformat()])
+    """, [start_date_sql])
     
     # Ad performance by type
     ad_performance = query_db("""
@@ -980,7 +982,7 @@ def analytics():
         FROM ad_impressions
         WHERE timestamp >= ?
         GROUP BY ad_type
-    """, [start_date.isoformat()])
+    """, [start_date_sql])
     
     # User growth over time
     user_growth = query_db("""
@@ -989,7 +991,7 @@ def analytics():
         WHERE created_at >= ?
         GROUP BY DATE(created_at)
         ORDER BY date DESC
-    """, [start_date.isoformat()])
+    """, [start_date_sql])
     
     # Link creation trends
     link_trends = query_db("""
@@ -998,7 +1000,7 @@ def analytics():
         WHERE created_at >= ?
         GROUP BY DATE(created_at)
         ORDER BY date DESC
-    """, [start_date.isoformat()])
+    """, [start_date_iso])
     
     # Calculate totals
     total_revenue = sum(row['daily_revenue'] for row in revenue_by_day)
