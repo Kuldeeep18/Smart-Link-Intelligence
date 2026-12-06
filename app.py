@@ -5,7 +5,7 @@ Refactored Flask application with modular structure
 
 import os
 from flask import Flask, g, session
-from config import FLASK_CONFIG, USER_SESSION_KEY
+from config import DATABASE, FLASK_CONFIG, USER_SESSION_KEY
 from database import ensure_db, close_db, query_db
 from ddos_protection import DDoSProtection
 
@@ -39,8 +39,8 @@ def create_app() -> Flask:
     ensure_db()
     ensure_admin_tables()
     
-    # Initialize DDoS Protection
-    ddos_protection = DDoSProtection(os.path.join(os.path.dirname(__file__), "smart_links.db"))
+    # Initialize shared per-process DDoS Protection instance
+    app.extensions["ddos"] = DDoSProtection(DATABASE)
     
     # Register blueprints
     app.register_blueprint(admin_bp)
