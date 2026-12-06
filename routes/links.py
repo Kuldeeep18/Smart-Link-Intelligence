@@ -1267,18 +1267,42 @@ def analytics_overview():
     # Import here to avoid circular imports
     from admin_panel import track_user_activity
     
-    # Get all user links
+    user_id = g.user["id"]
+    search = request.args.get("q", "").strip()
+    state = request.args.get("state", "").strip()
+    behavior_rule = request.args.get("behavior_rule", "").strip()
+    per_page = request.args.get("per_page", 25, type=int)
+    if per_page not in (10, 25, 50, 100):
+        per_page = 25
+    page = max(1, request.args.get("page", 1, type=int))
+    states = ("Active", "High Interest", "Decaying", "Inactive")
+    rules = ("standard", "progression", "password_protected")
+    clauses = ["user_id = ?"]
+    params = [user_id]
+    if search:
+        pattern = "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
+        clauses.append("(LOWER(code) LIKE LOWER(?) ESCAPE '!' OR LOWER(primary_url) LIKE LOWER(?) ESCAPE '!')")
+        params.extend([pattern, pattern])
+    if state:
+        clauses.append("state = ?")
+        params.append(state)
+    if behavior_rule:
+        clauses.append("behavior_rule = ?")
+        params.append(behavior_rule)
+    where = " AND ".join(clauses)
+    filtered_count = query_db(
+        "SELECT COUNT(*) AS count FROM links WHERE " + where, params, one=True
+    )["count"]
+    total_pages = max(1, (filtered_count + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
     links = query_db(
-        """
-        SELECT id, code, primary_url, returning_url, cta_url,
-               behavior_rule, state, created_at
-        FROM links
-        WHERE user_id = ?
-        ORDER BY created_at DESC
-        """,
-        [g.user["id"]],
+        """SELECT id, code, primary_url, returning_url, cta_url,
+                  behavior_rule, state, created_at FROM links WHERE """
+        + where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+        params + [per_page, offset],
     )
-    
+
     # Get link status distribution for chart
     link_stats = query_db(
         """
@@ -1337,7 +1361,12 @@ def analytics_overview():
         chart_data=chart_data,
         total_clicks=total_clicks,
         unique_visitors=unique_visitors,
-        link_stats=link_click_stats
+        link_stats=link_click_stats,
+        total_links=sum(row['count'] for row in link_stats),
+        status_counts={row['state']: row['count'] for row in link_stats},
+        filtered_count=filtered_count, page=page, per_page=per_page,
+        total_pages=total_pages, offset=offset, search=search,
+        state=state, behavior_rule=behavior_rule, states=states, rules=rules,
     )
 
 @links_bp.route("/links/<code_id>/csv")
