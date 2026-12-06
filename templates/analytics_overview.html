@@ -19,7 +19,7 @@
   </div>
 
   <!-- Link Status Overview Chart -->
-  {% if links %}
+  {% if total_links %}
   <div class="card shadow-sm border-0 mb-4">
     <div class="card-body p-4">
       <div class="row align-items-center">
@@ -34,11 +34,10 @@
             </div>
           </div>
           <div class="row g-3">
-            {% set total_links = links|length %}
-            {% set active_count = links|selectattr("state", "equalto", "Active")|list|length %}
-            {% set inactive_count = links|selectattr("state", "equalto", "Inactive")|list|length %}
-            {% set decaying_count = links|selectattr("state", "equalto", "Decaying")|list|length %}
-            {% set high_interest_count = links|selectattr("state", "equalto", "High Interest")|list|length %}
+            {% set active_count = status_counts.get('Active', 0) %}
+            {% set inactive_count = status_counts.get('Inactive', 0) %}
+            {% set decaying_count = status_counts.get('Decaying', 0) %}
+            {% set high_interest_count = status_counts.get('High Interest', 0) %}
 
             <div class="col-6 col-md-3">
               <div class="text-center p-3 bg-success bg-opacity-10 rounded">
@@ -124,6 +123,13 @@
       </div>
     </div>
     <div class="card-body p-0">
+      <form method="get" class="row g-2 p-3 align-items-end" action="{{ url_for('links.analytics_overview') }}">
+        <div class="col-md-4"><label for="q" class="form-label">Search</label><input id="q" name="q" class="form-control" value="{{ search }}" placeholder="Code or destination URL"></div>
+        <div class="col-md-2"><label for="state" class="form-label">Status</label><select id="state" name="state" class="form-select"><option value="">All statuses</option>{% for option in states %}<option value="{{ option }}" {% if state == option %}selected{% endif %}>{{ option }}</option>{% endfor %}</select></div>
+        <div class="col-md-2"><label for="behavior_rule" class="form-label">Rule</label><select id="behavior_rule" name="behavior_rule" class="form-select"><option value="">All rules</option>{% for option in rules %}<option value="{{ option }}" {% if behavior_rule == option %}selected{% endif %}>{{ option|replace('_', ' ')|title }}</option>{% endfor %}</select></div>
+        <div class="col-md-2"><label for="per_page" class="form-label">Per page</label><select id="per_page" name="per_page" class="form-select">{% for size in [10,25,50,100] %}<option {% if per_page == size %}selected{% endif %}>{{ size }}</option>{% endfor %}</select></div>
+        <div class="col-md-2"><button class="btn btn-primary" type="submit">Apply</button> <a href="{{ url_for('links.analytics_overview') }}">Reset</a></div>
+      </form>
       {% if links %}
       <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
@@ -142,7 +148,7 @@
             {% for link in links %}
             <tr>
               <td>
-                <span class="fw-bold text-muted">{{ loop.index }}</span>
+                <span class="fw-bold text-muted">{{ offset + loop.index }}</span>
               </td>
               <td>
                 <code class="bg-light px-2 py-1 rounded">{{ link.code }}</code>
@@ -225,6 +231,16 @@
           </tbody>
         </table>
       </div>
+      <div class="d-flex flex-wrap justify-content-between align-items-center p-3">
+        <span>Showing {{ offset + 1 }}–{{ offset + links|length }} of {{ filtered_count }} links</span>
+        <nav aria-label="Links pagination"><ul class="pagination mb-0">
+          <li class="page-item {% if page == 1 %}disabled{% endif %}">{% if page > 1 %}<a class="page-link" href="{{ url_for('links.analytics_overview', q=search, state=state, behavior_rule=behavior_rule, per_page=per_page, page=page-1) }}">Previous</a>{% else %}<span class="page-link">Previous</span>{% endif %}</li>
+          <li class="page-item active"><span class="page-link" aria-current="page">{{ page }} / {{ total_pages }}</span></li>
+          <li class="page-item {% if page == total_pages %}disabled{% endif %}">{% if page < total_pages %}<a class="page-link" href="{{ url_for('links.analytics_overview', q=search, state=state, behavior_rule=behavior_rule, per_page=per_page, page=page+1) }}">Next</a>{% else %}<span class="page-link">Next</span>{% endif %}</li>
+        </ul></nav>
+      </div>
+      {% elif total_links %}
+      <div class="text-center py-5"><h5>No matching links</h5><a href="{{ url_for('links.analytics_overview') }}">Clear filters</a></div>
       {% else %}
       <div class="text-center py-5">
         <i class="bi bi-link-45deg fs-1 text-muted mb-3"></i>
@@ -238,7 +254,7 @@
     </div>
   </div>
 
-  {% if links %}
+  {% if total_links %}
   <!-- Export Options -->
   <div class="card shadow-sm border-0 mt-4">
     <div class="card-body">
