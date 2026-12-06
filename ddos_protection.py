@@ -3,6 +3,7 @@ import sqlite3
 import time
 from datetime import datetime, timedelta
 from collections import defaultdict
+import threading
 import hashlib
 from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, g
 from functools import wraps
@@ -34,6 +35,12 @@ def ddos_required(f):
     return decorated_function
 
 class DDoSProtection:
+    """In-memory per-IP rate limiting and DB-backed link DDoS protection.
+
+    Note: ``self.request_cache`` counters are per-process; when running with
+    multiple gunicorn workers, each worker maintains independent counters.
+    """
+
     def __init__(self, database_path):
         self.db_path = database_path
         self.rate_limits = {
@@ -49,7 +56,7 @@ class DDoSProtection:
         }
         
         self.request_cache = defaultdict(list)
-        self.blocked_ips = {}
+        self._cache_lock = threading.Lock()
         
     def get_link_rules(self, link_id):
         """Get DDoS rules for a link (custom or default)"""
@@ -117,40 +124,45 @@ class DDoSProtection:
         
         # Get rules for this link
         rules = self.get_link_rules(link_id)
-        
-        # Clean old entries
-        self._cleanup_cache(now)
-        
-        # Check IP-based rate limits
-        ip_requests = self.request_cache[f"ip_{ip_address}"]
-        
-        # Count requests in last minute
-        minute_ago = now - timedelta(minutes=1)
-        recent_requests = [req for req in ip_requests if req > minute_ago]
-        
-        if len(recent_requests) > rules['requests_per_ip_per_minute']:
-            self._log_ddos_event(link_id, 'rate_limit', 2, ip_address)
-            return False, 'rate_limited'
-            
-        # Count requests in last hour
-        hour_ago = now - timedelta(hours=1)
-        hourly_requests = [req for req in ip_requests if req > hour_ago]
-        
-        if len(hourly_requests) > rules['requests_per_ip_per_hour']:
-            self._log_ddos_event(link_id, 'hourly_rate_limit', 2, ip_address)
-            return False, 'rate_limited'
-        
-        # Check for burst attacks (requests in 10 seconds)
-        burst_window = now - timedelta(seconds=10)
-        burst_requests = [req for req in ip_requests if req > burst_window]
-        
-        if len(burst_requests) > rules['burst_threshold']:
-            self._log_ddos_event(link_id, 'burst_attack', 4, ip_address)
-            return False, 'burst_attack'
-        
-        # Add current request to cache
-        self.request_cache[f"ip_{ip_address}"].append(now)
-        
+
+        violation = None
+        with self._cache_lock:
+            # Clean old entries
+            self._cleanup_cache(now)
+
+            # Check IP-based rate limits
+            cache_key = f"ip_{ip_address}"
+            ip_requests = self.request_cache[cache_key]
+
+            # Count requests in last minute
+            minute_ago = now - timedelta(minutes=1)
+            recent_requests = [req for req in ip_requests if req > minute_ago]
+            if len(recent_requests) > rules['requests_per_ip_per_minute']:
+                violation = ('rate_limit', 2, 'rate_limited')
+
+            if violation is None:
+                # Count requests in last hour
+                hour_ago = now - timedelta(hours=1)
+                hourly_requests = [req for req in ip_requests if req > hour_ago]
+                if len(hourly_requests) > rules['requests_per_ip_per_hour']:
+                    violation = ('hourly_rate_limit', 2, 'rate_limited')
+
+            if violation is None:
+                # Check for burst attacks (requests in 10 seconds)
+                burst_window = now - timedelta(seconds=10)
+                burst_requests = [req for req in ip_requests if req > burst_window]
+                if len(burst_requests) > rules['burst_threshold']:
+                    violation = ('burst_attack', 4, 'burst_attack')
+
+            if violation is None:
+                # Add current request to cache
+                ip_requests.append(now)
+
+        if violation is not None:
+            event_type, severity, status = violation
+            self._log_ddos_event(link_id, event_type, severity, ip_address)
+            return False, status
+
         return True, 'allowed'
     
     def detect_ddos_attack(self, link_id):
