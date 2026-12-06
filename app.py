@@ -39,8 +39,8 @@ def create_app() -> Flask:
     ensure_db()
     ensure_admin_tables()
     
-    # Initialize DDoS Protection
-    ddos_protection = DDoSProtection(DATABASE)
+    # Initialize shared per-process DDoS Protection instance
+    app.extensions["ddos"] = DDoSProtection(DATABASE)
     
     # Register blueprints
     app.register_blueprint(admin_bp)

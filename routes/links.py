@@ -10,7 +10,7 @@ import io
 from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
 from collections import Counter
-from flask import Blueprint, render_template, request, redirect, url_for, flash, session, abort, g, Response, jsonify
+from flask import Blueprint, current_app, render_template, request, redirect, url_for, flash, session, abort, g, Response, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from decorators import login_required, login_or_admin_required
@@ -205,7 +205,7 @@ def redirect_link(code):
     ip_hash = hash_value(ip_address)
 
     if has_ddos_protection:
-        ddos_protection = DDoSProtection(DATABASE)
+        ddos_protection = current_app.extensions.setdefault("ddos", DDoSProtection(DATABASE))
         
         # DDoS Detection - Run this BEFORE blocking to allow escalation to Level 5
         is_ddos, ddos_reason, new_protection_level = ddos_protection.detect_ddos_attack(link["id"])
@@ -384,7 +384,7 @@ def redirect_link(code):
     )
     
     # DDoS Protection & Behavioral Rules
-    ddos_protection = DDoSProtection(DATABASE)
+    ddos_protection = current_app.extensions.setdefault("ddos", DDoSProtection(DATABASE))
     ddos_rules = ddos_protection.get_link_rules(link["id"])
     
     # Get behavior rule settings (separate from security profile)
