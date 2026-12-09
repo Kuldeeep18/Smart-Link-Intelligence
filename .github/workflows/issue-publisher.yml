@@ -1,0 +1,50 @@
+name: Issue Publisher
+
+# Publishes the next queued issues from .github/issue-queue/ every 3 days.
+# Runs daily; the script itself checks whether 3 days have passed since the last publish.
+
+on:
+  schedule:
+    - cron: "30 4 * * *"   # 04:30 UTC (10:00 IST) every day
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Publish now, even if 3 days haven't passed"
+        type: boolean
+        default: false
+      dry_run:
+        description: "Only show what would be published"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: issue-publisher
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Publish queued issues
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ISSUE_INTERVAL_DAYS: "3"
+          ISSUES_PER_RUN: "2"
+          FORCE: ${{ inputs.force }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          FLAGS=""
+          if [ "$FORCE" = "true" ]; then FLAGS="$FLAGS --force"; fi
+          if [ "$DRY_RUN" = "true" ]; then FLAGS="$FLAGS --dry-run"; fi
+          python .github/scripts/publish_issues.py $FLAGS

@@ -1,0 +1,81 @@
+name: Community Automation
+
+# Assigns issues on `/assign`, and auto-merges contributor PRs into `dev`
+# once they meet the rules in .github/scripts/community_automation.py.
+# Always runs the trusted copy of the script from the default branch, never PR code.
+
+on:
+  issue_comment:
+    types: [created]
+  pull_request_target:
+    types: [opened, reopened, synchronize, edited, ready_for_review, labeled, unlabeled]
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  schedule:
+    # Sweep picks up anything missed and PRs queued by the daily cap.
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview actions without commenting, labelling, assigning or merging"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: community-automation-${{ github.event.issue.number || github.event.pull_request.number || 'sweep' }}
+  cancel-in-progress: false
+
+jobs:
+  issue-comment:
+    if: github.event_name == 'issue_comment' && !github.event.issue.pull_request && github.event.comment.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Handle issue comment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          COMMENTER: ${{ github.event.comment.user.login }}
+          COMMENTER_TYPE: ${{ github.event.comment.user.type }}
+        run: python .github/scripts/community_automation.py --mode issue_comment --issue "$ISSUE_NUMBER" --user "$COMMENTER" --user-type "$COMMENTER_TYPE"
+
+  pull-requests:
+    if: github.event_name != 'issue_comment'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Evaluate and merge eligible PRs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          FLAGS=""
+          if [ "$DRY_RUN" = "true" ]; then FLAGS="--dry-run"; fi
+          if [ "$EVENT_NAME" = "pull_request_target" ]; then
+            python .github/scripts/community_automation.py --mode pr --pr "$PR_NUMBER" $FLAGS
+          else
+            python .github/scripts/community_automation.py --mode sweep $FLAGS
+          fi

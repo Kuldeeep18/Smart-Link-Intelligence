@@ -205,7 +205,9 @@ def redirect_link(code):
     ip_hash = hash_value(ip_address)
 
     if has_ddos_protection:
-        ddos_protection = DDoSProtection("smart_links.db")
+        from flask import current_app
+        from config import DATABASE
+        ddos_protection = current_app.extensions.setdefault("ddos", DDoSProtection(DATABASE))
         
         # DDoS Detection - Run this BEFORE blocking to allow escalation to Level 5
         is_ddos, ddos_reason, new_protection_level = ddos_protection.detect_ddos_attack(link["id"])
@@ -384,7 +386,9 @@ def redirect_link(code):
     )
     
     # DDoS Protection & Behavioral Rules
-    ddos_protection = DDoSProtection("smart_links.db")
+    from flask import current_app
+    from config import DATABASE
+    ddos_protection = current_app.extensions.setdefault("ddos", DDoSProtection(DATABASE))
     ddos_rules = ddos_protection.get_link_rules(link["id"])
     
     # Get behavior rule settings (separate from security profile)

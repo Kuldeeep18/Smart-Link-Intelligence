@@ -146,7 +146,7 @@ This project participates in **Winter of Code Social (WOCS) 2026**:
   - [`level 2`](https://github.com/Kuldeeep18/Smart-Link-Intelligence/issues?q=is%3Aissue+is%3Aopen+label%3Awocs+label%3A%22level+2%22) — Moderate multi-file changes or security/logic fixes (5 points)
   - [`level 3`](https://github.com/Kuldeeep18/Smart-Link-Intelligence/issues?q=is%3Aissue+is%3Aopen+label%3Awocs+label%3A%22level+3%22) — Complex features, performance optimizations, or architectural improvements (11 points)
 
-> **Before starting work:** Comment on an unassigned issue to request assignment, and wait for a Project Admin or Mentor to assign it to you.
+> **Before starting work:** Comment `/assign` on an unassigned `wocs` issue and the bot assigns it to you (one issue at a time). Open your PR against the **`dev`** branch; it merges automatically once CI passes and the [auto-merge rules](CONTRIBUTING.md#-automatic-merging) are met. New issues are published every 3 days.
 
 ---
 
@@ -166,3 +166,11 @@ This repository **allows AI-assisted contributions with specific restrictions**:
 - Please follow our [Code of Conduct](CODE_OF_CONDUCT.md) in all GitHub and Discord interactions.
 - See [CONTRIBUTING.md](CONTRIBUTING.md) for full contribution guidelines.
 - This project is licensed under the MIT License — see [LICENSE](LICENSE) for details.
+
+---
+
+<div align="center">
+
+⭐ **If you find Smart Link Intelligence useful, consider starring the repo. It helps other contributors find the project!**
+
+</div>

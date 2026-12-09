@@ -48,7 +48,8 @@ Closes #<!-- Issue number -->
 
 ## Checklist
 
-- [ ] My branch is up to date with `main` and has no merge conflicts
+- [ ] This PR targets the `dev` branch, is up to date with it, and has no merge conflicts
+- [ ] The linked issue is assigned to me
 - [ ] Changes are scoped to the linked issue (no unintended edits to `smart_links.db` or `.env`)
 - [ ] Follow PEP 8, parameterized SQLite queries, and project conventions in `CONTRIBUTING.md`
 - [ ] Tested locally after final edit

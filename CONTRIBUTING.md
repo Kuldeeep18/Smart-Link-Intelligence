@@ -75,22 +75,20 @@ This project participates in **Winter of Code Social (WOCS) 2026**. Please read 
 
 ## 🙋 How to Request or Claim Issues
 
-1. Browse open issues in the **[Issues tab](https://github.com/Kuldeeep18/Smart-Link-Intelligence/issues)**.
+1. Browse open issues in the **[Issues tab](https://github.com/Kuldeeep18/Smart-Link-Intelligence/issues)**. Only issues labelled `wocs` can be claimed. New ones are published every 3 days.
 2. Check that the issue is **unassigned** and does not already have an active PR linked to it.
-3. Leave a short comment on the issue explaining that you would like to work on it (and briefly outline your approach for `level 2` or `level 3` issues).
-4. **Wait for a Project Admin or Mentor to assign the issue to you** before opening a PR.
-5. **One issue at a time:** Work on one assigned issue at a time so other contributors also get fair opportunities.
-6. **Stay active:** If you get stuck, ask in the issue comments or the Discord project forum. Inactive issues may be unassigned after a few days without updates so someone else can pick them up.
+3. Comment **`/assign`** on the issue (for `level 2` or `level 3` issues, add a short outline of your approach). The bot assigns it to you right away if it's free.
+4. **One issue at a time:** the bot won't assign a second issue while you still have an open one. Finish it, or comment on it to give it up.
+5. **Stay active:** If you get stuck, ask in the issue comments or the Discord project forum. Inactive issues may be unassigned after a few days without updates so someone else can pick them up.
 
 ---
 
 ## 🚀 Contribution & Pull Request Process
 
-1. **Sync `main` and create a feature branch** (never commit directly to `main`):
+1. **Sync `dev` and create a feature branch** (never commit directly to `dev` or `main`):
    ```bash
-   git checkout main
-   git pull upstream main
-   git checkout -b fix/12-login-redirect
+   git fetch upstream
+   git checkout -b fix/12-login-redirect upstream/dev
    ```
    Suggested branch prefixes:
    - `fix/<issue-number>-short-description`
@@ -113,8 +111,21 @@ This project participates in **Winter of Code Social (WOCS) 2026**. Please read 
    Common prefixes: `fix:`, `feat:`, `docs:`, `refactor:`, `test:`, `chore:`.
 
 5. **Push to your fork and open a Pull Request:**
-   - Target the `main` branch of `Kuldeeep18/Smart-Link-Intelligence`.
+   - Target the **`dev`** branch of `Kuldeeep18/Smart-Link-Intelligence` (the default branch). `main` is the maintainer's release branch; PRs opened against it are moved to `dev` automatically.
    - Fill out the Pull Request template completely, including `Closes #<issue-number>`, testing steps, screenshots (for UI changes), and the AI usage disclosure.
+
+### 🤖 Automatic merging
+
+The community bot merges your PR into `dev` automatically once **all** of these are true:
+
+- [ ] The PR links an open issue with `Closes #<issue-number>`, and that issue is **assigned to you**
+- [ ] The PR template is filled in (summary, testing, AI disclosure)
+- [ ] There are no merge conflicts with `dev`
+- [ ] All CI checks pass
+- [ ] It doesn't change maintainer-only files (`.github/`, `LICENSE`, `SECURITY.md`, `CODE_OF_CONDUCT.md`). Those PRs get the `needs-human-review` label and are reviewed by hand.
+- [ ] You haven't already had **2 PRs merged today** (UTC). Extra PRs stay queued and merge the next day.
+
+The bot comments on your PR to tell you what's missing. Maintainers can still review, request changes, or add a `hold` label to stop a merge.
 
 ---
 
