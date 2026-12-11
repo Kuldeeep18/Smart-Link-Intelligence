@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from collections import Counter
 from email.message import EmailMessage
+from urllib.parse import urlparse
 from flask import request, session
 from database import query_db, execute_db
 from config import SUSPICIOUS_INTERVAL_SECONDS, MULTI_CLICK_THRESHOLD, RETURNING_WINDOW_HOURS
@@ -828,6 +829,50 @@ def get_isp_info(ip: str) -> dict:
             result['isp'] = 'Local Network'
             result['hostname'] = 'localhost'
             return result
+
+
+def normalize_destination_url(url: str | None, max_length: int = 2048) -> str | None:
+    """Validate and normalize a link destination URL.
+
+    Allows only http/https URLs with a non-empty hostname and no control
+    characters, capping length at *max_length*. Bare domains without a scheme
+    (e.g. ``example.com/page``) are normalized with an ``https://`` prefix.
+    Returns ``None`` if the URL is empty or unsafe (e.g. ``javascript:``,
+    ``data:``, protocol-relative ``//``, or containing control characters).
+    """
+    if not isinstance(url, str):
+        return None
+
+    cleaned = url.strip()
+    if not cleaned or len(cleaned) > max_length:
+        return None
+
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        return None
+
+    if cleaned.startswith("//"):
+        return None
+
+    parsed = urlparse(cleaned)
+    if not parsed.scheme:
+        if cleaned.startswith(("/", ".")):
+            return None
+        cleaned = f"https://{cleaned}"
+        if len(cleaned) > max_length:
+            return None
+        parsed = urlparse(cleaned)
+
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        return None
+
+    if not parsed.netloc or not parsed.hostname or any(ch.isspace() for ch in parsed.netloc):
+        return None
+
+    normalized = parsed._replace(scheme=scheme).geturl()
+    if len(normalized) > max_length:
+        return None
+    return normalized
     
     # Try DNS reverse lookup for hostname
     try:
@@ -856,3 +901,47 @@ def get_isp_info(ip: str) -> dict:
         pass
     
     return result
+
+
+def normalize_destination_url(url: str | None, max_length: int = 2048) -> str | None:
+    """Validate and normalize a link destination URL.
+
+    Allows only http/https URLs with a non-empty hostname and no control
+    characters, capping length at *max_length*. Bare domains without a scheme
+    (e.g. ``example.com/page``) are normalized with an ``https://`` prefix.
+    Returns ``None`` if the URL is empty or unsafe (e.g. ``javascript:``,
+    ``data:``, protocol-relative ``//``, or containing control characters).
+    """
+    if not isinstance(url, str):
+        return None
+
+    cleaned = url.strip()
+    if not cleaned or len(cleaned) > max_length:
+        return None
+
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned):
+        return None
+
+    if cleaned.startswith("//"):
+        return None
+
+    parsed = urlparse(cleaned)
+    if not parsed.scheme:
+        if cleaned.startswith(("/", ".")):
+            return None
+        cleaned = f"https://{cleaned}"
+        if len(cleaned) > max_length:
+            return None
+        parsed = urlparse(cleaned)
+
+    scheme = parsed.scheme.lower()
+    if scheme not in ("http", "https"):
+        return None
+
+    if not parsed.netloc or not parsed.hostname or any(ch.isspace() for ch in parsed.netloc):
+        return None
+
+    normalized = parsed._replace(scheme=scheme).geturl()
+    if len(normalized) > max_length:
+        return None
+    return normalized
