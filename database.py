@@ -128,6 +128,15 @@ def ensure_db():
         )
     """)
 
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_visits_link_ts "
+        "ON visits(link_id, ts)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_visits_link_session "
+        "ON visits(link_id, session_id)"
+    )
+
     # Behavior rules table
     conn.execute("""
         CREATE TABLE IF NOT EXISTS behavior_rules (
