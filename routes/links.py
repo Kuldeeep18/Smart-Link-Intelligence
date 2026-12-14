@@ -927,7 +927,9 @@ def analytics(code):
 
         visits = query_db(
             """
-            SELECT ts, behavior, is_suspicious, region, device, country, city, latitude, longitude, timezone, browser, os, isp, hostname, org, referrer, user_agent, ip_hash, ip_address
+            SELECT ts, session_id, behavior, is_suspicious, region, device,
+                   country, city, latitude, longitude, timezone, browser, os,
+                   isp, hostname, org, referrer, user_agent, ip_hash, ip_address
             FROM visits
             WHERE link_id = ?
             ORDER BY ts DESC
@@ -949,29 +951,44 @@ def analytics(code):
             interested_threshold = 2
             engaged_threshold = MULTI_CLICK_THRESHOLD
 
+        # Charts and attention use the full history. Only keep session
+        # counters for the displayed rows, including their older visits.
+        visits_raw = query_db(
+            "SELECT ts, session_id, is_suspicious FROM visits "
+            "WHERE link_id = ? ORDER BY ts ASC",
+            [link["id"]],
+        )
+        displayed = {visit["session_id"] for visit in visits}
+        session_counts = Counter()
+        recent_counts = Counter()
+        suspicious_count = 0
+        local_days = []
+        local_hours = []
+        for row in visits_raw:
+            timestamp = datetime.fromisoformat(row["ts"])
+            local_days.append(timestamp.weekday())
+            local_hours.append(timestamp.hour)
+            suspicious_count += row["is_suspicious"] == 1
+            sid = row["session_id"]
+            if sid in displayed:
+                session_counts[sid] += 1
+                age = (now - timestamp).total_seconds()
+                if age < returning_window_hours * 3600:
+                    recent_counts[sid] += 1
+
         recalculated_visits = []
         for visit in visits:
-            visit_time = datetime.fromisoformat(visit["ts"])
-            # Get session visits for this specific visit
-            session_visits = query_db(
-                "SELECT ts FROM visits WHERE link_id = ? AND session_id = (SELECT session_id FROM visits WHERE id = (SELECT id FROM visits WHERE link_id = ? AND ts = ? LIMIT 1))",
-                [link["id"], link["id"], visit["ts"]]
-            )
-            
-            # Count recent visits and session visits
-            recent_visits = [v for v in session_visits if (now - datetime.fromisoformat(v["ts"])).total_seconds() < returning_window_hours * 3600]
-            session_count = len(session_visits)
-            
+            updated_visit = dict(visit)
+            sid = updated_visit.pop("session_id")
             # Reclassify
-            if session_count >= engaged_threshold:
+            if session_counts[sid] >= engaged_threshold:
                 new_behavior = "Highly engaged"
-            elif len(recent_visits) >= interested_threshold:
+            elif recent_counts[sid] >= interested_threshold:
                 new_behavior = "Interested"
             else:
                 new_behavior = "Curious"
             
             # Create updated visit dict
-            updated_visit = dict(visit)
             updated_visit["behavior"] = new_behavior
             recalculated_visits.append(updated_visit)
 
@@ -1005,28 +1022,6 @@ def analytics(code):
             else:
                 curious_users += 1
 
-        # Get daily and hourly engagement trends using visitor's local timezone
-        # FETCH ALL VISITS (No Limit) to match graph data
-        visits_raw = query_db(
-            "SELECT ts, timezone FROM visits WHERE link_id = ?",
-            [link["id"]]
-        )
-        # Fix: Process visits first to match graph data exactly
-        local_days = []
-        local_hours = []
-        
-        for row in visits_raw:
-            try:
-                # Parse timestamp as UTC
-                dt_utc = datetime.fromisoformat(row["ts"]).replace(tzinfo=timezone.utc)
-                
-                # Bin as UTC for absolute baseline (frontend will localize for the viewer)
-                local_days.append(dt_utc.weekday())
-                local_hours.append(dt_utc.hour)
-            except Exception as e:
-                print(f"Error processing timestamp: {e}")
-                pass
-        
         # Process daily distribution (Mon=0...Sun=6)
         day_names_sun = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
         day_counts = Counter(local_days)
@@ -1045,12 +1040,9 @@ def analytics(code):
         # Fix: Total visits is now the sum of valid processed visits (same as graph)
         total_visits = len(local_days)
 
-        suspicious_count = query_db("SELECT COUNT(*) as count FROM visits WHERE link_id = ? AND is_suspicious = 1", [link["id"]], one=True)["count"]
-        
-        # Use ip_hash for unique visitors instead of session_id for better persistence
-        unique_visitors_query = query_db("SELECT DISTINCT ip_hash FROM visits WHERE link_id = ?", [link["id"]])
-        unique_visitors = len(unique_visitors_query)
-        
+        # user_behaviors already has one row per distinct IP hash.
+        unique_visitors = len(user_behaviors)
+
         # Update totals dictionary with USER counts instead of VISIT counts
         curious_count = curious_users
         interested_count = interested_users
@@ -1163,9 +1155,7 @@ def analytics(code):
 
         trust = trust_score(link["id"])
         
-        # Get ALL timestamps for attention decay (no limit)
-        all_visits_timestamps = query_db("SELECT ts FROM visits WHERE link_id = ? ORDER BY ts ASC", [link["id"]])
-        attention = attention_decay(all_visits_timestamps)
+        attention = attention_decay(visits_raw)
 
         # Get country data explicitly for the Country Chart - using COUNT(*) for total clicks
         country_data_raw = query_db(
@@ -1314,39 +1304,31 @@ def analytics_overview():
         [g.user["id"]],
     )
     
-    # Get total clicks and unique visitors
-    total_clicks = query_db(
+    # Account totals remain independent of pagination and filters.
+    totals = query_db(
         """
-        SELECT COUNT(*) as count
+        SELECT COUNT(*) AS clicks, COUNT(DISTINCT v.session_id) AS visitors
         FROM visits v
         JOIN links l ON v.link_id = l.id
         WHERE l.user_id = ?
         """,
-        [g.user["id"]],
-        one=True
-    )["count"]
-    
-    unique_visitors = query_db(
-        """
-        SELECT COUNT(DISTINCT session_id) as count
-        FROM visits v
-        JOIN links l ON v.link_id = l.id
-        WHERE l.user_id = ?
-        """,
-        [g.user["id"]],
-        one=True
-    )["count"]
-    
-    # Get click stats for each link
-    link_click_stats = {}
-    for link in links:
-        clicks = query_db(
-            "SELECT COUNT(*) as count FROM visits WHERE link_id = ?",
-            [link["id"]],
-            one=True
-        )["count"]
-        link_click_stats[link["id"]] = {"clicks": clicks}
-    
+        [user_id],
+        one=True,
+    )
+    total_clicks = totals["clicks"]
+    unique_visitors = totals["visitors"]
+
+    link_click_stats = {link["id"]: {"clicks": 0} for link in links}
+    if links:
+        placeholders = ", ".join("?" for _ in links)
+        counts = query_db(
+            "SELECT link_id, COUNT(*) AS clicks FROM visits "
+            f"WHERE link_id IN ({placeholders}) GROUP BY link_id",
+            list(link_click_stats),
+        )
+        for row in counts:
+            link_click_stats[row["link_id"]]["clicks"] = row["clicks"]
+
     # Prepare chart data
     chart_data = {
         "linkStats": [{"state": row["state"], "count": row["count"]} for row in link_stats]
