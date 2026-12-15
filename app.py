@@ -4,7 +4,7 @@ Refactored Flask application with modular structure
 """
 
 import os
-from flask import Flask, g, session
+from flask import Flask, g, session, render_template, abort
 from config import DATABASE, FLASK_CONFIG, USER_SESSION_KEY
 from database import ensure_db, close_db, query_db
 from ddos_protection import DDoSProtection
@@ -50,6 +50,17 @@ def create_app() -> Flask:
     app.register_blueprint(links_bp)
     app.register_blueprint(user_bp)
     app.register_blueprint(ads_bp)
+
+        # Register custom error handlers
+    @app.errorhandler(404)
+    def not_found_error(error):
+        return render_template("404.html"), 404
+
+    @app.errorhandler(500)
+    def internal_error(error):
+        return render_template("500.html"), 500
+
+   
     # Note: Analytics routes temporarily integrated into other modules
     
     @app.context_processor

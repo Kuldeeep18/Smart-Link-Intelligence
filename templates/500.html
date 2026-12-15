@@ -1,0 +1,25 @@
+
+{% extends "base.html" %}
+
+{% block content %}
+<div class="container text-center py-5">
+    <div class="mb-4">
+        <i class="bi bi-exclamation-triangle text-danger"
+           style="font-size: 5rem;"></i>
+    </div>
+
+    <h1 class="display-1 fw-bold">500</h1>
+    <h2 class="mb-3">Internal Server Error</h2>
+
+    <p class="text-muted mb-4">
+        Something went wrong on our server.
+        Please try again later.
+    </p>
+
+    <a href="{{ url_for('main.index') if g.user else url_for('main.landing') }}"
+       class="btn btn-primary">
+        <i class="bi bi-house-door me-2"></i>
+        {% if g.user %}Back to Dashboard{% else %}Back to Home{% endif %}
+    </a>
+</div>
+{% endblock %}
