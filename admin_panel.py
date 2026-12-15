@@ -19,6 +19,7 @@ from functools import wraps
 from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, Response, g
 from werkzeug.security import check_password_hash, generate_password_hash
 from config import DATABASE
+from utils import escape_like_pattern
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
 
@@ -440,16 +441,16 @@ def users():
                    (SELECT COUNT(*) FROM visits v JOIN links l ON v.link_id = l.id WHERE l.user_id = u.id) as total_clicks,
                    (SELECT COALESCE(SUM(revenue), 0) FROM ad_impressions ai WHERE ai.user_id = u.id) as total_revenue
             FROM users u
-            WHERE u.username LIKE ? OR u.email LIKE ?
+            WHERE u.username LIKE ? ESCAPE '!' OR u.email LIKE ? ESCAPE '!'
             ORDER BY u.created_at DESC
             LIMIT ? OFFSET ?
         """
-        search_param = f"%{search}%"
+        search_param = escape_like_pattern(search)
         users_list = query_db(users_query, [search_param, search_param, per_page, (page-1)*per_page])
         
         total_users = query_db("""
             SELECT COUNT(*) as count FROM users 
-            WHERE username LIKE ? OR email LIKE ?
+            WHERE username LIKE ? ESCAPE '!' OR email LIKE ? ESCAPE '!'
         """, [search_param, search_param], one=True)['count']
     else:
         users_query = """
@@ -612,10 +613,10 @@ def ads():
             SELECT pa.*, COALESCE(u.username, 'System') as username
             FROM personalized_ads pa
             LEFT JOIN users u ON pa.user_id = u.id
-            WHERE pa.title LIKE ? OR u.username LIKE ? OR (u.username IS NULL AND 'System' LIKE ?)
+            WHERE pa.title LIKE ? ESCAPE '!' OR u.username LIKE ? ESCAPE '!' OR (u.username IS NULL AND 'System' LIKE ? ESCAPE '!')
             ORDER BY pa.created_at DESC
         """
-        search_param = f"%{search}%"
+        search_param = escape_like_pattern(search)
         ads_list = query_db(ads_query, [search_param, search_param, search_param])
     else:
         ads_list = query_db("""
@@ -1061,12 +1062,12 @@ def activity():
     params = []
     
     if user_filter:
-        where_conditions.append("u.username LIKE ?")
-        params.append(f"%{user_filter}%")
+        where_conditions.append("u.username LIKE ? ESCAPE '!'")
+        params.append(escape_like_pattern(user_filter))
     
     if activity_filter:
-        where_conditions.append("ua.activity_type LIKE ?")
-        params.append(f"%{activity_filter}%")
+        where_conditions.append("ua.activity_type LIKE ? ESCAPE '!'")
+        params.append(escape_like_pattern(activity_filter))
     
     where_clause = "WHERE " + " AND ".join(where_conditions) if where_conditions else ""
     

@@ -10,6 +10,20 @@ from datetime import timedelta
 # Load environment variables from .env file
 load_dotenv(os.path.join(os.path.dirname(__file__), '.env'))
 
+
+def _env_flag(name: str, default: bool = False) -> bool:
+    """Parse boolean environment flag strings safely."""
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+# Proxy Configuration
+# Proxy headers (X-Forwarded-For / X-Real-IP) are untrusted unless explicitly enabled.
+TRUST_PROXY_HEADERS = _env_flag("TRUST_PROXY_HEADERS", False)
+PROXY_HOP_COUNT = max(1, int(os.environ.get("PROXY_HOP_COUNT", "1") or "1"))
+
 # Database Configuration
 # Override with the SMARTLINK_DB environment variable (e.g. in .env); defaults to
 # smart_links.db next to this file so the app works from any working directory.
