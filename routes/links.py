@@ -880,6 +880,26 @@ def update_link():
         return jsonify({"success": False, "message": "An error occurred while updating the link"}), 500
 
 # Analytics routes (temporarily placed here due to file system issues)
+def _compute_week_trend(current_count, previous_count):
+    """Compute 7-day vs prior 7-day percentage delta for analytics metric cards."""
+    if previous_count <= 0:
+        return {
+            "has_prior": False,
+            "pct": None,
+            "direction": "flat",
+            "label": "No prior week data",
+        }
+    pct = round(((current_count - previous_count) / previous_count) * 100)
+    direction = "up" if pct > 0 else ("down" if pct < 0 else "flat")
+    sign = "+" if pct > 0 else ""
+    return {
+        "has_prior": True,
+        "pct": pct,
+        "direction": direction,
+        "label": f"{sign}{pct}%",
+    }
+
+
 @links_bp.route("/links/<code>")
 @login_or_admin_required
 def analytics(code):
@@ -954,7 +974,7 @@ def analytics(code):
         # Charts and attention use the full history. Only keep session
         # counters for the displayed rows, including their older visits.
         visits_raw = query_db(
-            "SELECT ts, session_id, is_suspicious FROM visits "
+            "SELECT ts, session_id, ip_hash, is_suspicious FROM visits "
             "WHERE link_id = ? ORDER BY ts ASC",
             [link["id"]],
         )
@@ -964,11 +984,25 @@ def analytics(code):
         suspicious_count = 0
         local_days = []
         local_hours = []
+        seven_days_ago = now - timedelta(days=7)
+        fourteen_days_ago = now - timedelta(days=14)
+        current_clicks = 0
+        previous_clicks = 0
+        current_visitors = set()
+        previous_visitors = set()
         for row in visits_raw:
             timestamp = datetime.fromisoformat(row["ts"])
             local_days.append(timestamp.weekday())
             local_hours.append(timestamp.hour)
             suspicious_count += row["is_suspicious"] == 1
+            if timestamp >= seven_days_ago:
+                current_clicks += 1
+                if row["ip_hash"]:
+                    current_visitors.add(row["ip_hash"])
+            elif timestamp >= fourteen_days_ago:
+                previous_clicks += 1
+                if row["ip_hash"]:
+                    previous_visitors.add(row["ip_hash"])
             sid = row["session_id"]
             if sid in displayed:
                 session_counts[sid] += 1
@@ -1054,7 +1088,9 @@ def analytics(code):
             "suspicious": suspicious_count,
             "curious": curious_count,
             "interested": interested_count,
-            "engaged": engaged_count
+            "engaged": engaged_count,
+            "clicks_trend": _compute_week_trend(current_clicks, previous_clicks),
+            "visitors_trend": _compute_week_trend(len(current_visitors), len(previous_visitors)),
         }
         
         # Get region distribution (grouped by continent) - using COUNT(*) for total clicks
