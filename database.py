@@ -233,5 +233,12 @@ def ensure_db():
         )
     """)
     
+    # Indexes for hot-path queries
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_visits_link_id_ts ON visits(link_id, ts)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_visits_link_id_session_id ON visits(link_id, session_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_links_user_id_created_at ON links(user_id, created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ddos_events_link_id_detected_at ON ddos_events(link_id, detected_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_notification_dismissals_user_id_notification_id ON notification_dismissals(user_id, notification_id)")
+
     conn.commit()
     conn.close()

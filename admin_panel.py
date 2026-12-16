@@ -226,6 +226,12 @@ def ensure_admin_tables():
             ["admin", ADMIN_PASSWORD_HASH]
         )
     
+    # Indexes for admin hot-path queries
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_user_activity_user_id_timestamp ON user_activity(user_id, timestamp)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_user_activity_timestamp ON user_activity(timestamp)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ad_impressions_user_id ON ad_impressions(user_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ad_impressions_timestamp ON ad_impressions(timestamp)")
+
     conn.commit()
     conn.close()
 
