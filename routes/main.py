@@ -147,10 +147,13 @@ def chat():
     # Import here to avoid circular imports
     from admin_panel import track_user_activity
     
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid request payload"}), 400
     message = data.get("message")
-    if not message:
-        return jsonify({"error": "No message provided"}), 400
+    if not isinstance(message, str) or not message.strip():
+        return jsonify({"error": "Message must be a non-empty string"}), 400
+    message = message.strip()[:500]
     
     response = get_chat_response(message)
     

@@ -23,6 +23,15 @@ class ChatBot:
                 with open(file_path, 'r', encoding='utf-8') as f:
                     data = json.load(f)
                     self.intents = data.get('intents', [])
+                    for intent in self.intents:
+                        intent['_compiled_patterns'] = [
+                            (
+                                re.compile(r'\b' + re.escape(p.lower()) + r'\b'),
+                                p.lower(),
+                                len(p.split()),
+                            )
+                            for p in intent.get('patterns', [])
+                        ]
                     self.last_modified = current_modified
                     print(f"Loaded {len(self.intents)} intents from {intents_file}")
         except Exception as e:
@@ -34,25 +43,27 @@ class ChatBot:
         Determines the best response for a given message.
         Uses simple keyword matching for now.
         """
+        if not isinstance(message, str) or not message.strip():
+            return "Please enter a message so I can help you with Smart Link Intelligence!"
+
         # Reload intents if file was modified
         self.load_intents(self.intents_file)
         
-        message = message.lower()
+        message = message.strip().lower()
         
         best_intent = None
         highest_score = 0
 
         for intent in self.intents:
             score = 0
-            for pattern in intent['patterns']:
-                # Simple containment check, can be improved with regex or NLP libraries
-                if pattern.lower() in message:
+            for compiled_re, pattern_lower, word_count in intent.get('_compiled_patterns', ()):
+                if compiled_re.search(message):
                     score += 1
                     # Give bonus for exact matches or longer matches
-                    if pattern.lower() == message:
+                    if pattern_lower == message:
                         score += 2
                     # Give bonus for longer pattern matches
-                    if len(pattern.split()) > 1 and pattern.lower() in message:
+                    if word_count > 1:
                         score += 1
             
             if score > highest_score:

@@ -84,8 +84,8 @@
         "key features"
       ],
       "responses": [
-        "Our key features include: 🛡️ Enterprise Security with 5-layer DDoS protection, 🧠 AI-Powered Routing based on user behavior, 📊 Real-Time Analytics with geographic and device data, ⚙️ Custom Behavior Rules, 💰 Smart Monetization with ad systems, and 🔧 Developer API with comprehensive documentation.",
-        "Smart Link Intelligence offers Enterprise Security, Advanced Analytics, Smart Routing, Team Collaboration, Custom Domains, API Access, Password Protection, Progressive Redirects, and Behavior-based User Classification. All designed to maximize your link performance and security."
+        "Our key features include: DDoS protection, behavior-based routing (progressive redirects), real-time analytics with geographic and device data, custom behavior rules, password-protected links, QR codes, CSV analytics export, and smart ad monetization.",
+        "Smart Link Intelligence offers DDoS protection, real-time visitor analytics, behavior-based user classification, progressive redirects, password protection, custom behavior rules, QR code generation, and CSV data export."
       ]
     },
     {
@@ -147,12 +147,13 @@
         "pricing",
         "how much",
         "subscription",
+        "plan",
         "plans",
         "free trial"
       ],
       "responses": [
-        "We offer a free tier to get you started with basic smart link features! For advanced capabilities like higher limits, custom domains, ad-free experiences, and premium analytics, we have LinkPro Elite plans available. Check our upgrade page for detailed pricing information.",
-        "Yes, you can start for free! Our free plan includes essential smart link features. For businesses and power users, we offer LinkPro Elite with premium features like unlimited links, custom domains, advanced analytics, and ad-free experiences."
+        "We offer three membership tiers: Free User (up to 10 links, 7-day link validity, ads shown), Elite User (up to 35 links, no expiration, progressive redirects and password protection), and Elite Pro User (unlimited links, no expiration, custom ads, DDoS protection, and ad-free experience).",
+        "Yes, you can start on the Free User plan (up to 10 links with 7-day expiration). Upgrading to Elite User (up to 35 links, no expiration) or Elite Pro User (unlimited links, custom ads, DDoS protection, ad-free links) unlocks higher limits and advanced features."
       ]
     },
     {
@@ -167,8 +168,8 @@
         "numbers"
       ],
       "responses": [
-        "We're proud of our impressive stats: 🚀 99.9% uptime reliability, 🔗 10+ million smart links managed, 👥 50,000+ satisfied users worldwide, and 🛡️ 5-layer DDoS protection keeping everything secure. Join thousands of users who trust Smart Link Intelligence!",
-        "Our platform serves over 50,000 users managing more than 10 million smart links with 99.9% uptime. We maintain enterprise-grade reliability with our 5-layer security system, ensuring your links are always available when you need them."
+        "Smart Link Intelligence tracks real-time click counts, unique visitors, geographic locations, device/browser breakdowns, and behavior classifications directly in your link analytics dashboard.",
+        "You can view your live link and click statistics on your dashboard and individual link analytics pages."
       ]
     },
     {
@@ -215,8 +216,8 @@
         "developers"
       ],
       "responses": [
-        "Yes! We provide a comprehensive RESTful API with full documentation, webhooks for real-time events, and easy integration options. Perfect for developers and businesses looking to integrate smart link functionality into their applications. Check our developer documentation for details!",
-        "Our Developer API offers complete programmatic access to Smart Link Intelligence. You get RESTful endpoints, webhook support, comprehensive documentation, and easy integration tools. Build smart link functionality directly into your applications!"
+        "A public REST API, webhooks, and embeddable widgets are not available yet. Currently, you can manage links from the web dashboard, generate QR codes, and export analytics as CSV.",
+        "Programmatic REST API access and webhooks are not currently supported. You can export visitor analytics to CSV from any link analytics page."
       ]
     },
     {
@@ -245,8 +246,8 @@
         "branding"
       ],
       "responses": [
-        "Custom domains are available with our LinkPro Elite plans! Use your own branded domain for professional-looking links that build trust and brand recognition. Perfect for businesses wanting to maintain their brand identity in every link.",
-        "With LinkPro Elite, you can use your own custom domain for all your smart links. This creates branded, professional links that enhance trust and maintain your brand consistency across all communications."
+        "Custom domains and white-label branded domains are not supported yet. All smart links use the application host domain with your chosen or auto-generated short code.",
+        "Custom domains are not available at this time; you can customize the short code (alias) for each smart link on the dashboard."
       ]
     },
     {
@@ -269,14 +270,16 @@
       "patterns": [
         "elite",
         "premium",
-        "LinkPro Elite",
+        "Elite Pro",
+        "Elite User",
+        "Elite Pro User",
         "upgrade",
         "premium features",
         "elite benefits"
       ],
       "responses": [
-        "LinkPro Elite offers premium benefits: ✨ Ad-free link experiences, 🎯 Custom domains, 📊 Advanced analytics, 🔒 Enhanced security features, ⚡ Higher usage limits, 🎨 Custom branding options, and 🚀 Priority support. Upgrade to unlock the full potential of Smart Link Intelligence!",
-        "LinkPro Elite members enjoy ad-free links, custom domains, advanced analytics, higher limits, priority support, and exclusive features. It's perfect for businesses and power users who want the complete Smart Link Intelligence experience."
+        "Elite User increases your limit to 35 links with no expiration and unlocks progressive redirects and password-protected links. Elite Pro User provides unlimited links, no expiration, custom ads, DDoS protection/security profiles, and an ad-free link experience.",
+        "Our paid tiers are Elite User (up to 35 links, no expiration, progressive redirects, password protection) and Elite Pro User (unlimited links, no expiration, custom ads, DDoS protection, and ad-free links)."
       ]
     },
     {
@@ -290,8 +293,8 @@
         "is it reliable?"
       ],
       "responses": [
-        "We maintain 99.9% uptime with enterprise-grade infrastructure! Our robust system ensures your links are always available when your audience needs them. We monitor performance 24/7 and have redundant systems to prevent any service interruptions.",
-        "Reliability is guaranteed with our 99.9% uptime track record. We use enterprise-grade servers, redundant systems, and 24/7 monitoring to ensure your smart links are always accessible to your users."
+        "Smart Link Intelligence runs as a Flask web application with DDoS rate-limiting and security profiles (for Elite Pro Users) to protect your links against abusive traffic.",
+        "Your links are protected by built-in DDoS rate limiting and configurable security profiles on Elite Pro User accounts."
       ]
     },
     {
@@ -305,8 +308,8 @@
         "team management"
       ],
       "responses": [
-        "Smart Link Intelligence supports team collaboration! Share links, analytics, and manage permissions across your team. Perfect for marketing teams, agencies, and businesses that need coordinated link management strategies.",
-        "Yes, we offer team collaboration features! Multiple team members can access shared dashboards, collaborate on link strategies, and manage permissions. Great for organizations that need coordinated link management."
+        "Team collaboration and multi-user shared workspaces are not supported yet. Each account manages its own links, behavior rules, and analytics.",
+        "Multi-user team accounts and shared permissions are not available at this time."
       ]
     },
     {
@@ -330,13 +333,12 @@
         "export analytics",
         "download data",
         "CSV export",
-        "Excel export",
         "analytics download",
         "export data"
       ],
       "responses": [
-        "You can export your analytics data in multiple formats! 📊 CSV Export: Download visitor data with IP addresses, locations, devices, and timestamps. 📈 Excel Export: Get comprehensive analytics reports with charts and insights. Both options are available from your link's analytics page with a simple click!",
-        "Analytics export is available in CSV and Excel formats. CSV includes detailed visitor logs with geographic data, device info, and behavior classification. Excel exports provide comprehensive reports with visualizations. Access both from the analytics dashboard of any link!"
+        "You can export your visitor analytics as a CSV file from any link analytics page, including timestamps, geographic data, device/browser details, and behavior classification.",
+        "CSV export is available on each link analytics page so you can download detailed visitor logs for offline analysis."
       ]
     },
     {
@@ -410,8 +412,8 @@
         "profile management"
       ],
       "responses": [
-        "Manage your account in Settings: 👤 Update email address and change password, ⚙️ Set default link behavior and analytics retention, 📧 Configure email notifications, 🔧 Enable auto-generated link codes, 📊 View account statistics (total links, clicks), 🗑️ Delete account option. Access Settings from your dashboard menu!",
-        "Account settings include: profile information updates, password changes, application preferences (default behaviors, notifications), analytics retention settings, and account statistics. You can also manage LinkPro Elite subscription status and delete your account if needed."
+        "Manage your account in Settings: update your email address, change your password, view your account statistics (links and clicks), or delete your account.",
+        "Account settings let you update your email and password, view your current plan and account stats, and permanently delete your account."
       ]
     },
     {
@@ -425,8 +427,8 @@
         "link quotas"
       ],
       "responses": [
-        "📊 FREE PLAN: Unlimited link creation with basic features and ads shown to visitors. 🌟 LINKPRO ELITE: Unlimited links with ad-free experiences, custom domains, advanced analytics, and priority support. No artificial limits on link creation - create as many smart links as you need!",
-        "Both free and premium plans offer unlimited link creation! The difference is in features: free users see ads on their links, while LinkPro Elite members get ad-free experiences, custom domains, advanced analytics, and enhanced security features."
+        "Free User: up to 10 links (7-day expiration, ads shown; progressive redirects and password protection are not available). Elite User: up to 35 links with no expiration. Elite Pro User: unlimited links with no expiration, custom ads, DDoS protection, and ad-free experience.",
+        "Link limits by plan: Free User is limited to 10 links (expiring after 7 days), Elite User allows up to 35 links (no expiration), and Elite Pro User allows unlimited links (no expiration)."
       ]
     },
     {
@@ -440,8 +442,8 @@
         "privacy data"
       ],
       "responses": [
-        "📅 Analytics data retention is configurable in your settings: 30 days, 90 days (default), 1 year, or forever. 🔒 We prioritize privacy - IP addresses are hashed for visitor tracking while maintaining geographic accuracy. 🗑️ You can delete your account and all associated data anytime from Settings. All data handling complies with privacy regulations!",
-        "Data retention options: 30/90/365 days or permanent storage (your choice in Settings). We use privacy-preserving IP hashing while maintaining location accuracy. Account deletion removes all your data permanently. Analytics include visitor behavior, geographic data, and device information."
+        "Analytics and visit records (including visitor IP addresses, user-agent, location, and behavior classification) are stored while your links and account remain active. Deleting a link removes its visits and DDoS events, and deleting your account in Settings removes your account and data.",
+        "Visit logs and IP addresses are stored for analytics and DDoS protection while your links are active. Configurable retention windows are not available in Settings; you can delete individual links or delete your entire account in Settings."
       ]
     },
     {
@@ -470,8 +472,8 @@
         "integration options"
       ],
       "responses": [
-        "🔗 Integration options include: RESTful API for programmatic link creation and management, Webhooks for real-time event notifications, CSV/Excel exports for data analysis, QR code generation for offline sharing, and embeddable analytics widgets. Perfect for connecting with your existing tools and workflows!",
-        "We offer comprehensive integration capabilities: Developer API with full documentation, webhook support for real-time events, data export options (CSV/Excel), and QR code generation. Integrate smart link functionality directly into your applications or workflows!"
+        "Currently supported export and sharing options include CSV analytics exports and QR code generation from each link analytics page. A public REST API, webhooks, and embeddable widgets are not available yet.",
+        "You can export visitor data as CSV and generate QR codes on the analytics page. Public REST API endpoints, webhooks, and embeddable widgets are not currently supported."
       ]
     },
     {
@@ -517,6 +519,68 @@
       "responses": [
         "� BYES! Password protection requires the password EVERY SINGLE TIME the link is accessed for maximum security. We don't store password verification in sessions or cookies. This means even if someone copies your link and shares it, each person needs the password every time they visit - providing ultimate protection for sensitive content!",
         "Our password protection is designed for maximum security - the password is required every time, from every device, in every session. No exceptions! This ensures that even if your link gets shared or copied, unauthorized users cannot access your content without knowing the password each time."
+      ]
+    },
+    {
+      "tag": "account_deletion",
+      "patterns": [
+        "delete my account",
+        "delete account",
+        "remove my account",
+        "close account"
+      ],
+      "responses": [
+        "You can permanently delete your account by opening Settings from the navigation menu and using the Delete Account option."
+      ]
+    },
+    {
+      "tag": "link_expiration",
+      "patterns": [
+        "link expires",
+        "link expiration",
+        "link expiry",
+        "expired link",
+        "how long do links last"
+      ],
+      "responses": [
+        "Links created on the Free User plan expire after 7 days. Links on Elite User and Elite Pro User plans do not expire automatically."
+      ]
+    },
+    {
+      "tag": "edit_link",
+      "patterns": [
+        "edit a link",
+        "edit link",
+        "update link",
+        "change link url",
+        "modify link"
+      ],
+      "responses": [
+        "You can edit an existing link from your dashboard using the Edit/Update option on that link to change its destination URLs or settings."
+      ]
+    },
+    {
+      "tag": "qr_code",
+      "patterns": [
+        "QR code",
+        "generate a QR",
+        "show QR",
+        "download QR"
+      ],
+      "responses": [
+        "To generate a QR code for any link, open that link's Analytics page and click the \"Show QR\" button."
+      ]
+    },
+    {
+      "tag": "forgot_password",
+      "patterns": [
+        "forgot password",
+        "forgot my password",
+        "reset password",
+        "recover password"
+      ],
+      "responses": [
+        "Email-based password reset for forgotten passwords is not available yet. If you are logged in, you can change your password from Settings."
       ]
     }
   ]
