@@ -228,11 +228,10 @@ def behavior_rules():
             """
             INSERT INTO behavior_rules (user_id, rule_name, returning_window_hours, interested_threshold, engaged_threshold, 
                                         requests_per_ip_per_minute, requests_per_ip_per_hour, requests_per_link_per_minute,
-                                        burst_threshold, suspicious_threshold, ddos_threshold, 
-                                        rapid_click_limit, health_kill_switch, detection_window_minutes, is_default)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                        burst_threshold, suspicious_threshold, ddos_threshold, is_default)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            [g.user["id"], "Default Rule", 48, 2, 3, 60, 1000, 500, 100, 10, 50, 0.3, 5, 5, 1]
+            [g.user["id"], "Default Rule", 48, 2, 3, 60, 1000, 500, 100, 10, 50, 1]
         )
         user_rules = query_db(
             "SELECT * FROM behavior_rules WHERE user_id = ? ORDER BY is_default DESC, rule_name ASC",
