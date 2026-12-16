@@ -4,6 +4,7 @@ Link creation, redirection, password protection, and deletion
 """
 
 import os
+import re
 import sqlite3
 import csv
 import io
@@ -25,6 +26,45 @@ from utils import (
 )
 
 links_bp = Blueprint('links', __name__)
+
+_PREVIEW_BOT_RE = re.compile(
+    r"(?:"
+    r"facebookexternalhit|facebot|twitterbot|linkedinbot|telegrambot|"
+    r"discordbot|slackbot|skypeuripreview|whatsapp/\d|pinterestbot|redditbot|"
+    r"applebot|googlebot|bingbot|yandexbot|duckduckbot|baiduspider|"
+    r"embedly|vkshare|w3c_validator|link\s*preview|"
+    r"\b(?:bot|crawler|spider|slurp)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def is_preview_bot(user_agent: str) -> bool:
+    """Return True for link-preview/crawler bots, without catching in-app browsers."""
+    if not user_agent:
+        return False
+    return bool(_PREVIEW_BOT_RE.search(user_agent))
+
+
+def detect_ua_referrer(user_agent: str) -> str:
+    """Detect social app referrer from User-Agent without misclassifying Android WebView."""
+    ua_lower = (user_agent or "").lower()
+    if "instagram" in ua_lower:
+        return "Instagram"
+    if any(
+        x in ua_lower
+        for x in ("fban", "fbav", "fb_iab", "fbios", "messenger", "fb4a")
+    ):
+        return "Facebook"
+    if any(x in ua_lower for x in ("whatsapp", "wa/")):
+        return "WhatsApp"
+    if any(x in ua_lower for x in ("twitter", "twitterbot")):
+        return "Twitter"
+    if "linkedin" in ua_lower:
+        return "LinkedIn"
+    if "telegram" in ua_lower:
+        return "Telegram"
+    return ""
 
 
 @links_bp.route("/create", methods=["POST"])
@@ -282,46 +322,7 @@ def redirect_link(code):
     # 2. Check User-Agent for social media apps (they often strip referrer)
     # This takes priority over HTTP Referer to detect WhatsApp, Instagram, etc.
     if not referrer:
-        ua_lower = user_agent.lower()
-        
-        # WhatsApp detection - comprehensive patterns
-        # WhatsApp uses different User-Agents depending on platform:
-        # - Android: Contains "WhatsApp" or "wv)" (WebView)
-        # - iOS: Often just shows as Safari but with specific patterns
-        # - Desktop: May show as Chrome/Edge
-        if any(x in ua_lower for x in [
-            'whatsapp',           # Direct WhatsApp identifier
-            'wa/',                # WhatsApp short form
-            'wv)',                # Android WebView (commonly used by WhatsApp)
-        ]):
-            referrer = 'WhatsApp'
-        
-        # Instagram detection
-        elif 'instagram' in ua_lower:
-            referrer = 'Instagram'
-        
-        # Facebook detection - covers app and messenger
-        elif any(x in ua_lower for x in [
-            'fban',               # Facebook App
-            'fbav',               # Facebook App Version
-            'fb_iab',             # Facebook In-App Browser
-            'fbios',              # Facebook iOS
-            'messenger',          # Facebook Messenger
-            'fb4a',               # Facebook for Android
-        ]):
-            referrer = 'Facebook'
-        
-        # Twitter/X detection
-        elif any(x in ua_lower for x in ['twitter', 'twitterbot']):
-            referrer = 'Twitter'
-        
-        # LinkedIn detection
-        elif 'linkedin' in ua_lower:
-            referrer = 'LinkedIn'
-        
-        # Telegram detection
-        elif 'telegram' in ua_lower:
-            referrer = 'Telegram'
+        referrer = detect_ua_referrer(user_agent)
     
     # 3. Check HTTP Referer header
     if not referrer:
@@ -401,13 +402,7 @@ def redirect_link(code):
     target_url = decide_target(link, behavior, per_session_count)
 
     # Bot Detection - Filter out preview bots to prevent double counting
-    # Case-insensitive and broader matching
-    ua_lower = user_agent.lower()
-    bot_keywords = [
-        'whatsapp', 'telegram', 'facebook', 'twitter', 'linkedin', 
-        'discord', 'skype', 'slack', 'bot', 'crawl', 'spider', 'preview'
-    ]
-    is_bot = any(keyword in ua_lower for keyword in bot_keywords)
+    is_bot = is_preview_bot(user_agent)
     
     # DEBUG: Print to console to verify (will show in server logs)
     if is_bot:
@@ -707,12 +702,7 @@ def password_protected(code):
 
                 
                 # Bot Detection
-                ua_lower = user_agent.lower()
-                bot_keywords = [
-                    'whatsapp', 'telegram', 'facebook', 'twitter', 'linkedin', 
-                    'discord', 'skype', 'slack', 'bot', 'crawl', 'spider', 'preview'
-                ]
-                is_bot = any(keyword in ua_lower for keyword in bot_keywords)
+                is_bot = is_preview_bot(user_agent)
 
                 if is_bot:
                     print(f"DEBUG: Bot detected (Password)! UA='{user_agent}' -> IGNORING visit.")
