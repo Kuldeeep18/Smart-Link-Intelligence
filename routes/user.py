@@ -245,21 +245,43 @@ def behavior_rules():
     return render_template("behavior_rules.html", user_rules=user_rules)
 
 
+def _parse_behavior_rule_form():
+    """Parse and validate behavior rule form inputs; flash and return None on error."""
+    rule_name = request.form.get("rule_name", "").strip()
+    if not rule_name:
+        flash("Rule name is required", "danger")
+        return None
+
+    try:
+        returning_window_hours = int(request.form.get("returning_window_hours", 48))
+        interested_threshold = int(request.form.get("interested_threshold", 2))
+        engaged_threshold = int(request.form.get("engaged_threshold", 3))
+    except (TypeError, ValueError):
+        flash("Window hours and thresholds must be valid integers", "danger")
+        return None
+
+    if returning_window_hours < 1 or interested_threshold < 1 or engaged_threshold < 1:
+        flash("Window hours and thresholds must be at least 1", "danger")
+        return None
+
+    if engaged_threshold <= interested_threshold:
+        flash("Engaged threshold must be higher than interested threshold", "danger")
+        return None
+
+    return rule_name, returning_window_hours, interested_threshold, engaged_threshold
+
+
 @user_bp.route("/behavior-rules/create", methods=["POST"])
 @login_required
 def create_behavior_rule():
     """Create a new behavior rule"""
     # Import here to avoid circular imports
     from admin_panel import track_user_activity
-    
-    rule_name = request.form.get("rule_name", "").strip()
-    returning_window_hours = int(request.form.get("returning_window_hours", 48))
-    interested_threshold = int(request.form.get("interested_threshold", 2))
-    engaged_threshold = int(request.form.get("engaged_threshold", 3))
-    
-    if engaged_threshold <= interested_threshold:
-        flash("Engaged threshold must be higher than interested threshold", "danger")
+
+    parsed = _parse_behavior_rule_form()
+    if parsed is None:
         return redirect(url_for("user.behavior_rules"))
+    rule_name, returning_window_hours, interested_threshold, engaged_threshold = parsed
         
     # Check if user already has 5 rules (limit)
     existing_count = query_db("SELECT COUNT(*) as count FROM behavior_rules WHERE user_id = ?", [g.user["id"]], one=True)["count"]
@@ -298,20 +320,10 @@ def update_behavior_rule(rule_id):
         flash("Rule not found", "danger")
         return redirect(url_for("user.behavior_rules"))
         
-    rule_name = request.form.get("rule_name", "").strip()
-    returning_window_hours = int(request.form.get("returning_window_hours", 48))
-    interested_threshold = int(request.form.get("interested_threshold", 2))
-    engaged_threshold = int(request.form.get("engaged_threshold", 3))
-    
-    
-    # Validation
-    if not rule_name:
-        flash("Rule name is required", "danger")
+    parsed = _parse_behavior_rule_form()
+    if parsed is None:
         return redirect(url_for("user.behavior_rules"))
-    
-    if engaged_threshold <= interested_threshold:
-        flash("Engaged threshold must be higher than interested threshold", "danger")
-        return redirect(url_for("user.behavior_rules"))
+    rule_name, returning_window_hours, interested_threshold, engaged_threshold = parsed
         
     # Update the rule
     execute_db(

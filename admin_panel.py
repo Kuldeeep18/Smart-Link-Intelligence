@@ -103,6 +103,24 @@ def query_db(query: str, args=None, one=False):
     cur.close()
     return (rows[0] if rows else None) if one else rows
 
+def _parse_positive_int(raw, default):
+    """Parse an integer >= 1, returning default on non-numeric input or clamping < 1."""
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(1, value)
+
+
+def _parse_grid_position(raw):
+    """Parse ad grid_position; return None unless it is an integer in (1, 2, 3)."""
+    try:
+        pos = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return pos if pos in (1, 2, 3) else None
+
+
 def execute_db(query: str, args=None):
     """Execute database command"""
     db = get_db()
@@ -660,11 +678,15 @@ def create_ad_for_user(user_id):
         description = request.form.get('description', '').strip()
         cta_text = request.form.get('cta_text', '').strip()
         cta_url = request.form.get('cta_url', '').strip()
-        grid_position = int(request.form.get('grid_position', 1))
+        grid_position = _parse_grid_position(request.form.get('grid_position', 1))
         background_color = request.form.get('background_color', '#667eea')
         text_color = request.form.get('text_color', '#ffffff')
         icon = request.form.get('icon', '🚀')
         
+        if grid_position is None:
+            flash("Grid position must be 1, 2, or 3", "danger")
+            return render_template('admin/create_ad_for_user.html', user=user)
+
         if not all([title, description, cta_text, cta_url]):
             flash("All fields are required", "danger")
             return render_template('admin/create_ad_for_user.html', user=user)
@@ -695,7 +717,10 @@ def create_admin_ad():
         cta_text = request.form.get('cta_text', '').strip()
         cta_url = request.form.get('cta_url', '').strip()
         ad_type = request.form.get('ad_type', 'custom')
-        grid_position = int(request.form.get('grid_position', 1))
+        grid_position = _parse_grid_position(request.form.get('grid_position', 1))
+        if grid_position is None:
+            flash("Grid position must be 1, 2, or 3", "danger")
+            return render_template('admin/create_admin_ad.html')
         
         # If user_id is not provided, try to find a default user
         if not user_id:
@@ -943,7 +968,7 @@ def broadcast():
 def analytics():
     """Advanced analytics dashboard"""
     # Date range filter
-    days = int(request.args.get('days', 30))
+    days = _parse_positive_int(request.args.get('days', 30), 30)
     start_date = datetime.utcnow() - timedelta(days=days)
     
     # Revenue analytics
@@ -1051,7 +1076,7 @@ def analytics():
 @admin_required
 def activity():
     """User activity monitoring"""
-    page = int(request.args.get('page', 1))
+    page = _parse_positive_int(request.args.get('page', 1), 1)
     per_page = 50
     user_filter = request.args.get('user', '').strip()
     activity_filter = request.args.get('activity', '').strip()
