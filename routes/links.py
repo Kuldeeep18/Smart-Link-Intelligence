@@ -802,6 +802,8 @@ def delete_link(link_id):
         execute_db("DELETE FROM visits WHERE link_id = ?", [link_id])
         # Delete DDoS events
         execute_db("DELETE FROM ddos_events WHERE link_id = ?", [link_id])
+        # Delete ad impressions referencing this link
+        execute_db("DELETE FROM ad_impressions WHERE link_id = ?", [link_id])
         # Delete the link
         execute_db("DELETE FROM links WHERE id = ?", [link_id])
         

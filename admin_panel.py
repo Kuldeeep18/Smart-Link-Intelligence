@@ -16,7 +16,7 @@ import csv
 import io
 from datetime import datetime, timedelta
 from functools import wraps
-from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, Response, g
+from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, Response, g, current_app
 from werkzeug.security import check_password_hash, generate_password_hash
 from config import DATABASE
 
@@ -541,15 +541,28 @@ def delete_user(user_id):
         return jsonify({"success": False, "message": "User not found"}), 404
     
     try:
+        user_ads = query_db("SELECT image_filename FROM personalized_ads WHERE user_id = ?", [user_id])
         # Delete in correct order due to foreign key constraints
-        execute_db("DELETE FROM ad_impressions WHERE user_id = ?", [user_id])
+        execute_db(
+            "DELETE FROM ad_impressions WHERE user_id = ? OR link_id IN (SELECT id FROM links WHERE user_id = ?) OR ad_id IN (SELECT id FROM personalized_ads WHERE user_id = ?)",
+            [user_id, user_id, user_id],
+        )
+        execute_db(
+            "DELETE FROM ad_display_assignments WHERE target_user_id = ? OR ad_id IN (SELECT id FROM personalized_ads WHERE user_id = ?)",
+            [user_id, user_id],
+        )
         execute_db("DELETE FROM user_activity WHERE user_id = ?", [user_id])
+        execute_db("DELETE FROM notification_dismissals WHERE user_id = ?", [user_id])
         execute_db("DELETE FROM visits WHERE link_id IN (SELECT id FROM links WHERE user_id = ?)", [user_id])
         execute_db("DELETE FROM ddos_events WHERE link_id IN (SELECT id FROM links WHERE user_id = ?)", [user_id])
         execute_db("DELETE FROM personalized_ads WHERE user_id = ?", [user_id])
         execute_db("DELETE FROM behavior_rules WHERE user_id = ?", [user_id])
+        execute_db("DELETE FROM security_profiles WHERE user_id = ?", [user_id])
         execute_db("DELETE FROM links WHERE user_id = ?", [user_id])
         execute_db("DELETE FROM users WHERE id = ?", [user_id])
+
+        for row in user_ads:
+            cleanup_unused_ad_image(row["image_filename"])
         
         # Log admin activity
         log_admin_activity("delete_user", "user", user_id, f"Deleted user: {user['username']}")
@@ -788,6 +801,36 @@ def toggle_ad(ad_id):
         "new_status": new_status
     })
 
+def cleanup_unused_ad_image(image_filename):
+    """Delete an uploaded ad image from UPLOAD_FOLDER if no remaining ads reference it."""
+    if not image_filename:
+        return
+    remaining = query_db(
+        "SELECT 1 FROM personalized_ads WHERE image_filename = ? LIMIT 1",
+        [image_filename],
+        one=True,
+    )
+    if remaining:
+        return
+    upload_folder = current_app.config.get("UPLOAD_FOLDER")
+    if not upload_folder:
+        return
+    safe_name = os.path.basename(image_filename)
+    if safe_name != image_filename:
+        return
+    full_path = os.path.join(upload_folder, safe_name)
+    if os.path.isfile(full_path):
+        os.remove(full_path)
+
+
+def delete_ad_records(ad_id, image_filename=None):
+    """Delete an ad along with its assignments, impressions, and unused image file."""
+    execute_db("DELETE FROM ad_display_assignments WHERE ad_id = ?", [ad_id])
+    execute_db("DELETE FROM ad_impressions WHERE ad_id = ?", [ad_id])
+    execute_db("DELETE FROM personalized_ads WHERE id = ?", [ad_id])
+    cleanup_unused_ad_image(image_filename)
+
+
 @admin_bp.route('/ads/<int:ad_id>/delete', methods=['POST'])
 @admin_required
 def delete_ad(ad_id):
@@ -796,9 +839,7 @@ def delete_ad(ad_id):
     if not ad:
         return jsonify({"success": False, "message": "Ad not found"}), 404
     
-    # Delete ad impressions first
-    execute_db("DELETE FROM ad_impressions WHERE ad_id = ?", [ad_id])
-    execute_db("DELETE FROM personalized_ads WHERE id = ?", [ad_id])
+    delete_ad_records(ad_id, ad["image_filename"])
     
     log_admin_activity("delete_ad", "ad", ad_id, f"Deleted ad: {ad['title']}")
     

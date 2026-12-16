@@ -352,6 +352,7 @@ def delete_behavior_rule(rule_id):
             flash("Cannot delete the only remaining rule", "danger")
             return redirect(url_for("user.behavior_rules"))
     
+    execute_db("UPDATE links SET behavior_rule_id = NULL WHERE behavior_rule_id = ?", [rule_id])
     execute_db("DELETE FROM behavior_rules WHERE id = ?", [rule_id])
     track_user_activity(g.user["id"], "delete_rule", f"Deleted behavior rule: {rule['rule_name']}")
     flash("Behavior rule deleted successfully", "success")
