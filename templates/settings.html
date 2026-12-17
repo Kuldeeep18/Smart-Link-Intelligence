@@ -29,6 +29,7 @@
         </div>
         <div class="card-body p-4">
           <form method="POST" action="{{ url_for('user.update_settings') }}" id="settingsForm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="row g-3">
               <div class="col-md-6">
                 <label class="form-label fw-semibold">Username</label>
@@ -85,6 +86,7 @@
         </div>
         <div class="card-body p-4">
           <form method="POST" action="{{ url_for('user.update_preferences') }}" id="preferencesForm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="row g-3">
               <div class="col-md-6">
                 <label class="form-label fw-semibold">Default Link Behavior</label>
@@ -253,6 +255,7 @@
         </div>
         <p>To confirm account deletion, please type your username below:</p>
         <form method="POST" action="{{ url_for('user.delete_account') }}" id="deleteAccountForm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <div class="mb-3">
             <input type="text" name="confirm_username" class="form-control" placeholder="Enter your username" required>
           </div>

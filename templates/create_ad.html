@@ -90,6 +90,7 @@
         </div>
         <div class="card-body p-4">
           <form method="POST" action="{{ url_for('ads.submit_ad') }}" id="adForm" enctype="multipart/form-data">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <!-- Ad Type Selection -->
             <div class="row g-3 mb-4">
               <div class="col-12">
@@ -374,6 +375,7 @@
               <td>
                 <div class="btn-group btn-group-sm">
                   <form method="POST" action="{{ url_for('ads.toggle_ad', ad_id=ad.id) }}" class="d-inline">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn btn-outline-primary btn-sm">
                       {% if ad.is_active %}
                       <i class="bi bi-pause"></i>
@@ -384,6 +386,7 @@
                   </form>
                   <form method="POST" action="{{ url_for('ads.delete_ad', ad_id=ad.id) }}" class="d-inline"
                     onsubmit="return confirm('Are you sure you want to delete this ad?')">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <button type="submit" class="btn btn-outline-danger btn-sm">
                       <i class="bi bi-trash"></i>
                     </button>

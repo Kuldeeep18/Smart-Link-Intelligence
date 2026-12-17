@@ -3,8 +3,10 @@ Smart Link Intelligence - Main Application
 Refactored Flask application with modular structure
 """
 
+import hmac
 import os
-from flask import Flask, g, session
+import secrets
+from flask import Flask, abort, current_app, g, jsonify, request, session
 from config import DATABASE, FLASK_CONFIG, USER_SESSION_KEY
 from database import ensure_db, close_db, query_db
 from ddos_protection import DDoSProtection
@@ -29,7 +31,9 @@ def create_app() -> Flask:
         app.config[key] = value
     
     # Set up request handlers
+    app.jinja_env.globals["csrf_token"] = get_csrf_token
     app.before_request(_before_request)
+    app.before_request(_verify_csrf)
     app.teardown_appcontext(close_db)
     
     # Ensure upload directory exists
@@ -67,6 +71,38 @@ def create_app() -> Flask:
         return dict(behavior_rules=[], security_profiles=[])
         
     return app
+
+
+def get_csrf_token() -> str:
+    """Return the per-session CSRF token, creating one if absent."""
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+
+def _verify_csrf():
+    """Enforce CSRF token on state-changing requests."""
+    if request.method in ("GET", "HEAD", "OPTIONS", "TRACE"):
+        return None
+    csrf_enabled = current_app.config.get(
+        "CSRF_ENABLED", not current_app.config.get("TESTING", False)
+    )
+    if not csrf_enabled:
+        return None
+
+    expected = session.get("_csrf_token")
+    provided = (
+        request.form.get("csrf_token")
+        or request.headers.get("X-CSRFToken")
+        or request.headers.get("X-CSRF-Token")
+    )
+    if not expected or not provided or not hmac.compare_digest(expected, provided):
+        if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
+            return jsonify({"success": False, "error": "Invalid or missing CSRF token"}), 403
+        abort(403)
+    return None
 
 
 def _before_request():

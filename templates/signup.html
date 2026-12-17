@@ -11,6 +11,7 @@
       </div>
       <div class="card-body p-4">
         <form method="POST" id="signupForm" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <!-- Username Field -->
           <div class="mb-3">
             <label class="form-label fw-semibold">

@@ -133,6 +133,7 @@
         </h5>
         {% if link.auto_disabled or link.protection_level >= 3 %}
         <form method="POST" action="{{ url_for('ddos.recover_link', link_id=link.id) }}" class="d-inline">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" class="btn btn-success btn-sm"
                 onclick="return confirm('Are you sure you want to recover this link?')">
                 <i class="bi bi-arrow-clockwise me-1"></i>Recover Link
