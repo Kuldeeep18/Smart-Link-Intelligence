@@ -25,7 +25,7 @@
         <span class="fw-bold">Smart Link Intelligence</span>
       </a>
 
-      <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+      <button class="navbar-toggler border-0" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav" aria-label="Toggle navigation">
         <span class="navbar-toggler-icon"></span>
       </button>
 
@@ -171,13 +171,13 @@
           <h5 class="modal-title">
             <i class="bi bi-plus-circle me-2"></i>Quick Create Link
           </h5>
-          <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <form method="POST" action="{{ url_for('links.create') if g.user else '#' }}" id="quickCreateModalForm">
           <div class="modal-body">
             <div class="mb-3">
-              <label class="form-label fw-semibold">Original URL <span class="text-danger">*</span></label>
-              <input type="url" name="primary_url" class="form-control" placeholder="https://example.com/your-long-url"
+              <label for="quickPrimaryUrl" class="form-label fw-semibold">Original URL <span class="text-danger">*</span></label>
+              <input type="url" name="primary_url" id="quickPrimaryUrl" class="form-control" placeholder="https://example.com/your-long-url"
                 required>
             </div>
             <div class="row g-3 mb-3">

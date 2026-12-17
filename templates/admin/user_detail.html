@@ -189,11 +189,11 @@
                                     <small class="text-muted">Position: {{ ad.grid_position }}</small>
                                     {% if ad.user_id == user.id %}
                                     <div class="btn-group btn-group-sm">
-                                        <button class="btn btn-outline-warning" onclick="toggleAd({{ ad.id }})">
-                                            <i class="fas fa-toggle-{{ 'on' if ad.is_active else 'off' }}"></i>
+                                        <button type="button" class="btn btn-outline-warning" onclick="toggleAd({{ ad.id }})" aria-label="Toggle ad status">
+                                            <i class="fas fa-toggle-{{ 'on' if ad.is_active else 'off' }}" aria-hidden="true"></i>
                                         </button>
-                                        <button class="btn btn-outline-danger" onclick="deleteAd({{ ad.id }})">
-                                            <i class="fas fa-trash"></i>
+                                        <button type="button" class="btn btn-outline-danger" onclick="deleteAd({{ ad.id }})" aria-label="Delete ad">
+                                            <i class="fas fa-trash" aria-hidden="true"></i>
                                         </button>
                                     </div>
                                     {% endif %}
