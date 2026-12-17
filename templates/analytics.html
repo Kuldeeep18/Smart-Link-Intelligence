@@ -4,6 +4,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <script src="{{ url_for('static', filename='js/csrf.js') }}" defer></script>
   <meta name="description"
     content="Comprehensive behavioral analytics and explainable insights for intelligent short links">
   <title>Link Analytics - {{ link.code }} - Smart Link Intelligence</title>

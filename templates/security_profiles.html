@@ -78,6 +78,7 @@
                                         <form method="POST"
                                             action="{{ url_for('ddos.set_default_security_profile', profile_id=profile.id) }}"
                                             class="d-inline">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                             <button type="submit" class="btn btn-sm btn-outline-success"
                                                 title="Set as Default">
                                                 <i class="bi bi-star"></i>
@@ -106,6 +107,7 @@
                                             action="{{ url_for('ddos.delete_security_profile', profile_id=profile.id) }}"
                                             class="d-inline"
                                             onsubmit="return confirm('Are you sure you want to delete this profile?')">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                             <button type="submit" class="btn btn-sm btn-outline-danger"
                                                 title="Delete Profile">
                                                 <i class="bi bi-trash"></i>
@@ -334,6 +336,7 @@
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <form method="POST" action="{{ url_for('ddos.create_security_profile') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="modal-body">
                     <div class="col-12 mb-4">
                         <label class="form-label fw-bold">Profile Name</label>
@@ -414,6 +417,7 @@
                 <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
             </div>
             <form method="POST" action="" id="editProfileForm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="modal-body">
                     <div class="col-12 mb-4">
                         <label class="form-label fw-bold">Profile Name</label>
