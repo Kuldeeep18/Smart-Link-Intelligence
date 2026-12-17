@@ -19,7 +19,7 @@
     <a href="{{ url_for('main.index') if g.user else url_for('main.landing') }}"
        class="btn btn-primary">
         <i class="bi bi-house-door me-2"></i>
-        {% if g.user %}Back to Dashboard{% else %}Back to Home{% endif %}
+        {% if g.get('user') %}Back to Dashboard{% else %}Back to Home{% endif %}
     </a>
 </div>
 {% endblock %}
