@@ -19,7 +19,7 @@ from functools import wraps
 from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, Response, g
 from werkzeug.security import check_password_hash, generate_password_hash
 from config import DATABASE
-from utils import escape_like_pattern
+from utils import escape_like_pattern, sanitize_csv_cell
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
 
@@ -1121,9 +1121,9 @@ def export_users():
     # Write data
     for user in users_data:
         writer.writerow([
-            user['username'], 
-            user['email'], 
-            user['membership_tier'] or 'free', 
+            sanitize_csv_cell(user['username']),
+            sanitize_csv_cell(user['email']),
+            sanitize_csv_cell(user['membership_tier'] or 'free'),
             user['link_count'], 
             user['total_clicks'], 
             f"${user['total_revenue']:.2f}",
@@ -1144,11 +1144,11 @@ def export_revenue():
     """Export revenue data to CSV (Ad Summary)"""
     # Get all ads with their total revenue and impressions
     revenue_data = query_db("""
-        SELECT pa.title, u.username, pa.is_active,
+        SELECT pa.title, COALESCE(u.username, 'System') AS username, pa.is_active,
                COALESCE(COUNT(ai.id), 0) as impressions,
                COALESCE(SUM(ai.revenue), 0) as total_revenue
         FROM personalized_ads pa
-        JOIN users u ON pa.user_id = u.id
+        LEFT JOIN users u ON pa.user_id = u.id
         LEFT JOIN ad_impressions ai ON pa.id = ai.ad_id
         GROUP BY pa.id
         ORDER BY total_revenue DESC
@@ -1167,8 +1167,8 @@ def export_revenue():
         status = 'Active' if ad['is_active'] else 'Not Active'
         writer.writerow([
             i,
-            ad['title'],
-            ad['username'],
+            sanitize_csv_cell(ad['title']),
+            sanitize_csv_cell(ad['username']),
             status,
             ad['impressions'],
             f"${ad['total_revenue']:.2f}"

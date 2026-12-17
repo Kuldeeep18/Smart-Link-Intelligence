@@ -21,7 +21,7 @@ from utils import (
     get_client_ip, hash_value, detect_region, detect_device, 
     get_detailed_location, parse_browser, parse_os, get_isp_info,
     classify_behavior, detect_suspicious, decide_target, evaluate_state,
-    trust_score, attention_decay, country_to_continent, normalize_isp
+    trust_score, attention_decay, country_to_continent, normalize_isp, sanitize_csv_cell
 )
 
 links_bp = Blueprint('links', __name__)
@@ -1461,16 +1461,16 @@ def export_csv(code_id):
     
     # Region
     for r in region_data:
-        writer.writerow(['Continent', r['location'], r['count']])
+        writer.writerow(['Continent', sanitize_csv_cell(r['location']), r['count']])
     
     # Cities
     for c in city_data:
         city_country = f"{c['city']}, {c['country']}" if c['country'] else c['city']
-        writer.writerow(['City', city_country, c['count']])
+        writer.writerow(['City', sanitize_csv_cell(city_country), c['count']])
         
     # Device
     for d in device_data:
-        writer.writerow(['Device', d['device'], d['count']])
+        writer.writerow(['Device', sanitize_csv_cell(d['device']), d['count']])
         
     # Hourly
     for h, c in hour_counts.items():

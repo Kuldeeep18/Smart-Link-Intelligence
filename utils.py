@@ -29,6 +29,14 @@ def escape_like_pattern(value: str) -> str:
     """Wrap a user search string in wildcards with LIKE metacharacters escaped for `ESCAPE '!'`."""
     return f"%{escape_like(value)}%"
 
+def sanitize_csv_cell(value):
+    """Prefix formula-like strings with a quote so spreadsheets read them as text."""
+    if not isinstance(value, str) or not value.strip():
+        return value
+    if value[0] in ("\t", "\r") or value.lstrip(" \t\r\n")[0] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
 
 def utcnow() -> datetime:
     """Get current UTC datetime"""
