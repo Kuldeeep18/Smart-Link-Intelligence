@@ -132,9 +132,16 @@ def signup():
 @auth_bp.route("/check-availability", methods=["POST"])
 def check_availability():
     """AJAX endpoint to check username/email availability during signup"""
-    data = request.get_json()
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"available": False, "message": "Invalid request payload"}), 400
+
     field_type = data.get("type")  # "username" or "email"
-    value = data.get("value", "").strip()
+    raw_value = data.get("value")
+    if not isinstance(raw_value, str):
+        return jsonify({"available": False, "message": "Value must be a string"}), 400
+
+    value = raw_value.strip()
     
     if not value:
         return jsonify({"available": False, "message": "Value is required"})

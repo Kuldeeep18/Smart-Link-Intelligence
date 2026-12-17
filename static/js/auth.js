@@ -122,22 +122,74 @@ document.addEventListener('DOMContentLoaded', function () {
             });
         }
 
-        if (username) {
-            username.addEventListener('input', function () {
-                validateField(this, /^[a-zA-Z0-9_]{3,20}$/);
+        const availabilityState = { username: null, email: null };
+
+        function setupAvailabilityCheck(field, fieldType, pattern) {
+            if (!field) return;
+            const parent = field.parentElement;
+            const invalidFeedback = parent ? parent.querySelector('.invalid-feedback') : null;
+            const validFeedback = parent ? parent.querySelector('.valid-feedback') : null;
+            const defaultInvalidMsg = invalidFeedback ? invalidFeedback.textContent : '';
+            const defaultValidMsg = validFeedback ? validFeedback.textContent : '';
+            let debounceTimer = null;
+
+            field.addEventListener('input', function () {
+                clearTimeout(debounceTimer);
+                availabilityState[fieldType] = null;
+                const isFormatValid = validateField(this, pattern);
+                if (!isFormatValid) {
+                    if (invalidFeedback) invalidFeedback.textContent = defaultInvalidMsg;
+                    if (validFeedback) validFeedback.textContent = defaultValidMsg;
+                    return;
+                }
+
+                const checkedValue = this.value.trim();
+                debounceTimer = setTimeout(function () {
+                    fetch('/check-availability', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ type: fieldType, value: checkedValue })
+                    })
+                        .then(function (res) { return res.json(); })
+                        .then(function (data) {
+                            if (field.value.trim() !== checkedValue) return;
+                            availabilityState[fieldType] = Boolean(data.available);
+                            if (data.available) {
+                                field.classList.remove('is-invalid');
+                                field.classList.add('is-valid');
+                                if (validFeedback && data.message) {
+                                    validFeedback.textContent = data.message;
+                                }
+                            } else {
+                                field.classList.remove('is-valid');
+                                field.classList.add('is-invalid');
+                                if (invalidFeedback && data.message) {
+                                    invalidFeedback.textContent = data.message;
+                                }
+                            }
+                        })
+                        .catch(function () {
+                            // Keep format validation state if network request fails
+                        });
+                }, 400);
             });
         }
 
-        if (email) {
-            email.addEventListener('input', function () {
-                validateField(this, /^[^\s@]+@[^\s@]+\.[^\s@]+$/);
-            });
-        }
+        setupAvailabilityCheck(username, 'username', /^[a-zA-Z0-9_]{3,20}$/);
+        setupAvailabilityCheck(email, 'email', /^[^\s@]+@[^\s@]+\.[^\s@]+$/);
 
         // Submission
         form.addEventListener('submit', function (event) {
-            const isUsernameValid = validateField(username, /^[a-zA-Z0-9_]{3,20}$/);
-            const isEmailValid = validateField(email, /^[^\s@]+@[^\s@]+\.[^\s@]+$/);
+            const isUsernameValid = validateField(username, /^[a-zA-Z0-9_]{3,20}$/) && availabilityState.username !== false;
+            const isEmailValid = validateField(email, /^[^\s@]+@[^\s@]+\.[^\s@]+$/) && availabilityState.email !== false;
+            if (availabilityState.username === false && username) {
+                username.classList.remove('is-valid');
+                username.classList.add('is-invalid');
+            }
+            if (availabilityState.email === false && email) {
+                email.classList.remove('is-valid');
+                email.classList.add('is-invalid');
+            }
             const isPasswordValid = checkPasswordStrength(password.value);
             const isConfirmPasswordValid = (confirmPassword.value === password.value && confirmPassword.value.length > 0);
 
