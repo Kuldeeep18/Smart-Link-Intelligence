@@ -10,7 +10,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 from werkzeug.security import generate_password_hash, check_password_hash
 from database import query_db, execute_db
 from config import USER_SESSION_KEY
-from utils import send_email
+from utils import send_email, validate_password_strength
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -57,18 +57,9 @@ def signup():
             elif query_db("SELECT id FROM users WHERE email = ?", [email], one=True):
                 errors.append("Email address already registered")
 
-        # Password validation
+        # Password validation (same rules as the Settings password change)
         if password:
-            if len(password) < 8:
-                errors.append("Password must be at least 8 characters long")
-            if not re.search(r'[A-Z]', password):
-                errors.append("Password must contain at least one uppercase letter")
-            if not re.search(r'[a-z]', password):
-                errors.append("Password must contain at least one lowercase letter")
-            if not re.search(r'\d', password):
-                errors.append("Password must contain at least one number")
-            if not re.search(r'[!@#$%^&*(),.?":{}|<>]', password):
-                errors.append("Password must contain at least one special character")
+            errors.extend(validate_password_strength(password))
 
         # Password confirmation validation
         if password and confirm_password and password != confirm_password:

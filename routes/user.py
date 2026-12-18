@@ -9,6 +9,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from decorators import login_required
 from database import query_db, execute_db
 from config import MEMBERSHIP_TIERS
+from utils import validate_password_strength
 
 user_bp = Blueprint('user', __name__)
 
@@ -40,21 +41,35 @@ def update_settings():
     email = request.form.get("email", "").strip()
     current_password = request.form.get("current_password", "").strip()
     new_password = request.form.get("new_password", "").strip()
-    
+    confirm_new_password = request.form.get("confirm_new_password", "").strip()
+
+    # Validate a password change before writing anything, so a rejected
+    # change leaves both the stored hash and the email untouched.
+    if new_password:
+        if not current_password:
+            flash("Current password is required to change your password", "danger")
+            return redirect(url_for("user.settings"))
+        if not check_password_hash(g.user["password_hash"], current_password):
+            flash("Current password is incorrect", "danger")
+            return redirect(url_for("user.settings"))
+        password_errors = validate_password_strength(new_password)
+        if new_password != confirm_new_password:
+            password_errors.append("Passwords do not match")
+        if password_errors:
+            for error in password_errors:
+                flash(error, "danger")
+            return redirect(url_for("user.settings"))
+
     # Update email if provided
     if email:
         execute_db("UPDATE users SET email = ? WHERE id = ?", [email, g.user["id"]])
-    
-    # Update password if provided
-    if current_password and new_password:
-        if check_password_hash(g.user["password_hash"], current_password):
-            new_hash = generate_password_hash(new_password)
-            execute_db("UPDATE users SET password_hash = ? WHERE id = ?", [new_hash, g.user["id"]])
-            flash("Password updated successfully", "success")
-        else:
-            flash("Current password is incorrect", "danger")
-            return redirect(url_for("user.settings"))
-    
+
+    # Update password if provided (already validated above)
+    if new_password:
+        new_hash = generate_password_hash(new_password)
+        execute_db("UPDATE users SET password_hash = ? WHERE id = ?", [new_hash, g.user["id"]])
+        flash("Password updated successfully", "success")
+
     track_user_activity(g.user["id"], "update_settings", "Updated account security/email settings")
     flash("Settings updated successfully", "success")
     return redirect(url_for("user.settings"))
