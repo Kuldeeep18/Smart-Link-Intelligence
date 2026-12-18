@@ -12,10 +12,12 @@ document.addEventListener('DOMContentLoaded', function () {
     // Password visibility toggle
     if (togglePassword && password && toggleIcon) {
         togglePassword.addEventListener('click', function () {
-            const type = password.getAttribute('type') === 'password' ? 'text' : 'password';
-            password.setAttribute('type', type);
+            const isHidden = password.getAttribute('type') === 'password';
+            password.setAttribute('type', isHidden ? 'text' : 'password');
             toggleIcon.classList.toggle('bi-eye');
             toggleIcon.classList.toggle('bi-eye-slash');
+            togglePassword.setAttribute('aria-pressed', String(isHidden));
+            togglePassword.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
         });
     }
 

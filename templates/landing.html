@@ -109,7 +109,7 @@
             </a>
 
             <button class="navbar-toggler modern-toggler" type="button" data-bs-toggle="collapse"
-                data-bs-target="#navbarNav">
+                data-bs-target="#navbarNav" aria-label="Toggle navigation">
                 <span></span>
                 <span></span>
                 <span></span>
@@ -635,8 +635,8 @@
         <div class="modal-container">
             <div class="modal-header">
                 <h3>Smart Link Intelligence Demo</h3>
-                <button class="modal-close" onclick="closeDemoModal()">
-                    <i class="bi bi-x"></i>
+                <button class="modal-close" type="button" onclick="closeDemoModal()" aria-label="Close">
+                    <i class="bi bi-x" aria-hidden="true"></i>
                 </button>
             </div>
             <div class="modal-content">

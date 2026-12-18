@@ -31,14 +31,14 @@
           <form method="POST" action="{{ url_for('user.update_settings') }}" id="settingsForm">
             <div class="row g-3">
               <div class="col-md-6">
-                <label class="form-label fw-semibold">Username</label>
-                <input type="text" name="username" class="form-control" value="{{ g.user.username }}" readonly>
+                <label for="settingsUsername" class="form-label fw-semibold">Username</label>
+                <input type="text" name="username" id="settingsUsername" class="form-control" value="{{ g.user.username }}" readonly>
                 <div class="form-text">Username cannot be changed</div>
               </div>
 
               <div class="col-md-6">
-                <label class="form-label fw-semibold">Email Address</label>
-                <input type="email" name="email" class="form-control" value="{{ g.user.email or '' }}"
+                <label for="settingsEmail" class="form-label fw-semibold">Email Address</label>
+                <input type="email" name="email" id="settingsEmail" class="form-control" value="{{ g.user.email or '' }}"
                   placeholder="your-email@example.com">
                 <div class="form-text">Used for notifications and account recovery</div>
               </div>
@@ -51,15 +51,15 @@
               </div>
 
               <div class="col-md-6">
-                <label class="form-label fw-semibold">Current Password</label>
-                <input type="password" name="current_password" class="form-control"
+                <label for="currentPassword" class="form-label fw-semibold">Current Password</label>
+                <input type="password" name="current_password" id="currentPassword" class="form-control"
                   placeholder="Enter current password">
                 <div class="form-text">Required to change password</div>
               </div>
 
               <div class="col-md-6">
-                <label class="form-label fw-semibold">New Password</label>
-                <input type="password" name="new_password" class="form-control" placeholder="Enter new password">
+                <label for="newPassword" class="form-label fw-semibold">New Password</label>
+                <input type="password" name="new_password" id="newPassword" class="form-control" placeholder="Enter new password">
                 <div class="form-text">Leave blank to keep current password</div>
               </div>
 
@@ -87,8 +87,8 @@
           <form method="POST" action="{{ url_for('user.update_preferences') }}" id="preferencesForm">
             <div class="row g-3">
               <div class="col-md-6">
-                <label class="form-label fw-semibold">Default Link Behavior</label>
-                <select name="default_behavior" class="form-select">
+                <label for="defaultBehavior" class="form-label fw-semibold">Default Link Behavior</label>
+                <select name="default_behavior" id="defaultBehavior" class="form-select">
                   <option value="standard">Standard Redirect</option>
                   <option value="progression">Progression Redirect</option>
                 </select>
@@ -96,8 +96,8 @@
               </div>
 
               <div class="col-md-6">
-                <label class="form-label fw-semibold">Analytics Retention</label>
-                <select name="analytics_retention" class="form-select">
+                <label for="analyticsRetention" class="form-label fw-semibold">Analytics Retention</label>
+                <select name="analytics_retention" id="analyticsRetention" class="form-select">
                   <option value="30">30 Days</option>
                   <option value="90" selected>90 Days</option>
                   <option value="365">1 Year</option>
@@ -244,7 +244,7 @@
         <h5 class="modal-title">
           <i class="bi bi-exclamation-triangle me-2"></i>Delete Account
         </h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
       </div>
       <div class="modal-body">
         <div class="alert alert-danger">
