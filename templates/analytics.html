@@ -405,9 +405,15 @@
                 </a>
               </li>
               <li>
-                <a class="dropdown-item py-2 d-flex align-items-center gap-2" href="{{ link.primary_url }}" target="_blank">
+                {% if link.primary_url and (link.primary_url.lower().startswith('http://') or link.primary_url.lower().startswith('https://')) %}
+                <a class="dropdown-item py-2 d-flex align-items-center gap-2" href="{{ link.primary_url }}" target="_blank" rel="noopener noreferrer">
                   <i class="bi bi-box-arrow-up-right text-muted"></i> Visit Target URL
                 </a>
+                {% else %}
+                <span class="dropdown-item py-2 d-flex align-items-center gap-2 text-muted disabled" aria-disabled="true">
+                  <i class="bi bi-box-arrow-up-right text-muted"></i> Unsafe Target URL
+                </span>
+                {% endif %}
               </li>
               <li>
                 <a class="dropdown-item py-2 d-flex align-items-center gap-2" href="#" data-bs-toggle="modal" data-bs-target="#showQrModal">
@@ -519,9 +525,15 @@
             </div>
             <div class="overflow-hidden">
               <span class="meta-label">Original URL</span>
-              <a href="{{ link.primary_url }}" target="_blank" class="meta-link d-block text-truncate" title="{{ link.primary_url }}">
+              {% if link.primary_url and (link.primary_url.lower().startswith('http://') or link.primary_url.lower().startswith('https://')) %}
+              <a href="{{ link.primary_url }}" target="_blank" rel="noopener noreferrer" class="meta-link d-block text-truncate" title="{{ link.primary_url }}">
                 {{ link.primary_url }}
               </a>
+              {% else %}
+              <span class="meta-link d-block text-truncate text-muted" title="{{ link.primary_url }}">
+                {{ link.primary_url }}
+              </span>
+              {% endif %}
             </div>
           </div>
         </div>

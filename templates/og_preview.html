@@ -25,8 +25,9 @@
   <meta name="twitter:description" content="{{ og_description }}">
   <meta name="twitter:image" content="{{ og_image }}">
 
+  {% set safe_target = target_url and (target_url.lower().startswith('http://') or target_url.lower().startswith('https://')) %}
   <!-- Immediate Client-Side Redirect for browser user agents -->
-  {% if not is_preview_mode %}
+  {% if not is_preview_mode and safe_target %}
   <meta http-equiv="refresh" content="0; url={{ target_url }}">
   <script>
     window.location.replace({{ target_url | tojson }});
@@ -48,9 +49,11 @@
       <p style="font-size: 0.75rem; color: #cbd5e1; margin: 0.35rem 0 0 0;">This is how WhatsApp, Telegram, and social networks see your link with your custom logo/picture.</p>
     </div>
     {% endif %}
-    <a href="{{ target_url }}" style="display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; background: #2563eb; color: white; text-decoration: none; padding: 0.75rem 1.75rem; border-radius: 12px; font-weight: 600; font-size: 0.95rem; box-shadow: 0 4px 12px rgba(37,99,235,0.3);">
+    {% if safe_target %}
+    <a href="{{ target_url }}" rel="noopener noreferrer" style="display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem; background: #2563eb; color: white; text-decoration: none; padding: 0.75rem 1.75rem; border-radius: 12px; font-weight: 600; font-size: 0.95rem; box-shadow: 0 4px 12px rgba(37,99,235,0.3);">
       <span>Proceed to Destination</span> &rarr;
     </a>
+    {% endif %}
   </div>
 </body>
 </html>

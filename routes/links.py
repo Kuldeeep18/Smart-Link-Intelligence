@@ -21,7 +21,8 @@ from utils import (
     get_client_ip, hash_value, detect_region, detect_device, 
     get_detailed_location, parse_browser, parse_os, get_isp_info,
     classify_behavior, detect_suspicious, decide_target, evaluate_state,
-    trust_score, attention_decay, country_to_continent, normalize_isp
+    trust_score, attention_decay, country_to_continent, normalize_isp,
+    normalize_destination_url
 )
 
 links_bp = Blueprint('links', __name__)
@@ -66,10 +67,33 @@ def create():
         data["cta_url"] = ""
         data["password"] = ""
         
-    primary_url = data.get("primary_url")
-    if not primary_url:
+    raw_primary_url = data.get("primary_url")
+    if not raw_primary_url:
         flash("Primary URL is required", "danger")
         return redirect(url_for("main.index"))
+
+    primary_url = normalize_destination_url(raw_primary_url)
+    if not primary_url:
+        flash("Primary URL must be a valid http:// or https:// URL", "danger")
+        return redirect(url_for("main.index"))
+
+    raw_returning_url = data.get("returning_url")
+    if raw_returning_url:
+        returning_url = normalize_destination_url(raw_returning_url)
+        if not returning_url:
+            flash("Returning URL must be a valid http:// or https:// URL", "danger")
+            return redirect(url_for("main.index"))
+    else:
+        returning_url = primary_url
+
+    raw_cta_url = data.get("cta_url")
+    if raw_cta_url:
+        cta_url = normalize_destination_url(raw_cta_url)
+        if not cta_url:
+            flash("CTA URL must be a valid http:// or https:// URL", "danger")
+            return redirect(url_for("main.index"))
+    else:
+        cta_url = primary_url
 
     code = data.get("code") or generate_code()
     if query_db("SELECT id FROM links WHERE code = ?", [code], one=True):
@@ -116,7 +140,11 @@ def create():
     
     # Fallback to preview_image_url if no file was uploaded
     if not preview_image and data.get("preview_image_url"):
-        preview_image = data.get("preview_image_url").strip()
+        normalized_preview_url = normalize_destination_url(data.get("preview_image_url"))
+        if not normalized_preview_url:
+            flash("Preview image URL must be a valid http:// or https:// URL", "danger")
+            return redirect(url_for("main.index"))
+        preview_image = normalized_preview_url
 
     now = utcnow()
     try:
@@ -132,8 +160,8 @@ def create():
             [
                 code,
                 primary_url,
-                data.get("returning_url") or primary_url,
-                data.get("cta_url") or primary_url,
+                returning_url,
+                cta_url,
                 data.get("behavior_rule") or "standard",
                 now.isoformat(),
                 "Active",
@@ -816,14 +844,32 @@ def delete_link(link_id):
 def update_link():
     """Update an existing link's redirect URLs"""
     try:
-        data = request.get_json()
+        data = request.get_json() or {}
         link_id = data.get("id")
-        primary_url = data.get("primary_url", "").strip()
-        returning_url = data.get("returning_url", "").strip()
-        cta_url = data.get("cta_url", "").strip()
-        
-        if not link_id or not primary_url:
+        raw_primary_url = (data.get("primary_url") or "").strip()
+        raw_returning_url = (data.get("returning_url") or "").strip()
+        raw_cta_url = (data.get("cta_url") or "").strip()
+
+        if not link_id or not raw_primary_url:
             return jsonify({"success": False, "message": "Link ID and Primary URL are required"}), 400
+
+        primary_url = normalize_destination_url(raw_primary_url)
+        if not primary_url:
+            return jsonify({"success": False, "message": "Primary URL must be a valid http:// or https:// URL"}), 400
+
+        if raw_returning_url:
+            returning_url = normalize_destination_url(raw_returning_url)
+            if not returning_url:
+                return jsonify({"success": False, "message": "Returning URL must be a valid http:// or https:// URL"}), 400
+        else:
+            returning_url = ""
+
+        if raw_cta_url:
+            cta_url = normalize_destination_url(raw_cta_url)
+            if not cta_url:
+                return jsonify({"success": False, "message": "CTA URL must be a valid http:// or https:// URL"}), 400
+        else:
+            cta_url = ""
             
         behavior_rule = data.get("behavior_rule")
         password = data.get("password")
