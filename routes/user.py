@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from flask import Blueprint, render_template, request, redirect, url_for, flash, g
 from werkzeug.security import check_password_hash, generate_password_hash
 from decorators import login_required
-from database import query_db, execute_db
+from database import query_db, execute_db, get_user_preferences, save_user_preferences
 from config import MEMBERSHIP_TIERS
 from utils import validate_password_strength
 
@@ -28,7 +28,8 @@ def settings():
     # Track settings view
     track_user_activity(g.user["id"], "view_settings", "Viewed account settings")
     
-    return render_template("settings.html", total_links=total_links, total_clicks=total_clicks)
+    return render_template("settings.html", total_links=total_links, total_clicks=total_clicks,
+                           preferences=get_user_preferences(g.user["id"]))
 
 
 @user_bp.route("/settings/update", methods=["POST"])
@@ -82,8 +83,29 @@ def update_preferences():
     # Import here to avoid circular imports
     from admin_panel import track_user_activity
     
-    # For now, just show success message
-    # In a real app, you'd store these preferences in the database
+    # Only accept the values the form actually offers, so a tampered
+    # POST can't store arbitrary strings that later break the page.
+    default_behavior = request.form.get("default_behavior", "standard")
+    if default_behavior not in ("standard", "progression"):
+        flash("Invalid default link behavior", "danger")
+        return redirect(url_for("user.settings"))
+
+    try:
+        analytics_retention = int(request.form.get("analytics_retention", "90"))
+    except (TypeError, ValueError):
+        analytics_retention = -1
+    if analytics_retention not in (30, 90, 365, 0):
+        flash("Invalid analytics retention period", "danger")
+        return redirect(url_for("user.settings"))
+
+    # Unchecked checkboxes are simply absent from the form data.
+    save_user_preferences(g.user["id"], {
+        "default_behavior": default_behavior,
+        "analytics_retention": analytics_retention,
+        "email_notifications": 1 if request.form.get("email_notifications") else 0,
+        "auto_generate_codes": 1 if request.form.get("auto_generate_codes") else 0,
+    })
+
     track_user_activity(g.user["id"], "update_preferences", "Updated user preferences")
     
     flash("Preferences updated successfully", "success")
@@ -109,6 +131,7 @@ def delete_account():
     execute_db("DELETE FROM visits WHERE link_id IN (SELECT id FROM links WHERE user_id = ?)", [g.user["id"]])
     execute_db("DELETE FROM links WHERE user_id = ?", [g.user["id"]])
     execute_db("DELETE FROM personalized_ads WHERE user_id = ?", [g.user["id"]])
+    execute_db("DELETE FROM user_preferences WHERE user_id = ?", [g.user["id"]])
     execute_db("DELETE FROM users WHERE id = ?", [g.user["id"]])
     
     from flask import session

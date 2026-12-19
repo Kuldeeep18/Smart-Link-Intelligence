@@ -233,6 +233,19 @@ def ensure_db():
         )
     """)
     
+    # Per-user application preferences (Settings page)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS user_preferences (
+            user_id INTEGER PRIMARY KEY,
+            default_behavior TEXT NOT NULL DEFAULT 'standard',
+            analytics_retention INTEGER NOT NULL DEFAULT 90,
+            email_notifications INTEGER NOT NULL DEFAULT 1,
+            auto_generate_codes INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """)
+
     # Indexes for hot-path queries
     conn.execute("CREATE INDEX IF NOT EXISTS idx_visits_link_id_ts ON visits(link_id, ts)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_visits_link_id_session_id ON visits(link_id, session_id)")
@@ -242,3 +255,50 @@ def ensure_db():
 
     conn.commit()
     conn.close()
+
+# Defaults shown on the Settings page before a user saves anything.
+# They match the values the form used to hard-code in the template.
+DEFAULT_PREFERENCES = {
+    "default_behavior": "standard",
+    "analytics_retention": 90,
+    "email_notifications": 1,
+    "auto_generate_codes": 1,
+}
+
+
+def get_user_preferences(user_id):
+    """Return a user's saved preferences, or the defaults if none saved."""
+    row = query_db(
+        "SELECT default_behavior, analytics_retention, email_notifications, "
+        "auto_generate_codes FROM user_preferences WHERE user_id = ?",
+        [user_id],
+        one=True,
+    )
+    if row is None:
+        return dict(DEFAULT_PREFERENCES)
+    return {key: row[key] for key in DEFAULT_PREFERENCES}
+
+
+def save_user_preferences(user_id, preferences):
+    """Insert or update a user's preferences (one row per user)."""
+    execute_db(
+        """
+        INSERT INTO user_preferences (
+            user_id, default_behavior, analytics_retention,
+            email_notifications, auto_generate_codes, updated_at
+        ) VALUES (?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(user_id) DO UPDATE SET
+            default_behavior = excluded.default_behavior,
+            analytics_retention = excluded.analytics_retention,
+            email_notifications = excluded.email_notifications,
+            auto_generate_codes = excluded.auto_generate_codes,
+            updated_at = excluded.updated_at
+        """,
+        [
+            user_id,
+            preferences["default_behavior"],
+            preferences["analytics_retention"],
+            preferences["email_notifications"],
+            preferences["auto_generate_codes"],
+        ],
+    )
