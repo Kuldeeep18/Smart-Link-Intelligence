@@ -14,6 +14,21 @@ from chatbot import get_chat_response
 main_bp = Blueprint('main', __name__)
 
 
+@main_bp.route("/health")
+def health():
+    """Unauthenticated health check for Docker/Render/uptime probes.
+
+    Runs the lightest possible query so a 200 means both the web
+    process and SQLite are responsive. Internal error details are
+    deliberately not returned to anonymous callers.
+    """
+    try:
+        query_db("SELECT 1", one=True)
+    except Exception:
+        return jsonify({"status": "error", "database": "unavailable"}), 503
+    return jsonify({"status": "ok", "database": "ok"}), 200
+
+
 @main_bp.route("/")
 def landing():
     """Landing page"""

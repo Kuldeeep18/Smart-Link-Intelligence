@@ -118,12 +118,13 @@ def _before_request():
             # 2. Admin routes (so admins can login and manage)
             # 3. The maintenance page itself
             # 4. Admin login page specifically
+            # 5. Health check (uptime probes must work during maintenance)
             from flask import request
             
             is_exempt = (
                 (request.endpoint and 'static' in request.endpoint) or
                 request.path.startswith('/admin') or
-                request.endpoint == 'main.maintenance'
+                request.endpoint in ('main.maintenance', 'main.health')
             )
             
             if not (is_admin or is_exempt):

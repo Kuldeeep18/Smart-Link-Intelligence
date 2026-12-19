@@ -8,15 +8,29 @@ import sqlite3
 from flask import g
 from config import DATABASE
 
+# How long SQLite waits for a locked database before giving up. Keeping
+# the connect timeout and PRAGMA in one place means every connection in
+# this module behaves the same under concurrent requests.
+BUSY_TIMEOUT_MS = 10_000
+
+
+def connect_db(database=None):
+    """Open a SQLite connection with the app's timeout settings."""
+    conn = sqlite3.connect(
+        DATABASE if database is None else database,
+        timeout=BUSY_TIMEOUT_MS / 1000,
+    )
+    conn.row_factory = sqlite3.Row
+    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+    # Enable WAL mode for better concurrency
+    conn.execute("PRAGMA journal_mode=WAL")
+    return conn
+
 
 def get_db():
     """Get database connection"""
     if "db" not in g:
-        g.db = sqlite3.connect(DATABASE, timeout=10) # 10 seconds timeout
-        g.db.row_factory = sqlite3.Row
-        
-        # Enable WAL mode for better concurrency
-        g.db.execute("PRAGMA journal_mode=WAL")
+        g.db = connect_db()
     return g.db
 
 
@@ -44,7 +58,7 @@ def close_db(error):
 
 def ensure_column(table_name, column_name, column_definition):
     """Ensure a column exists in a table"""
-    conn = sqlite3.connect(DATABASE)
+    conn = connect_db()
     try:
         conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_definition}")
         conn.commit()
@@ -58,8 +72,7 @@ def ensure_column(table_name, column_name, column_definition):
 
 def ensure_db():
     """Ensure database and tables exist"""
-    conn = sqlite3.connect(DATABASE)
-    conn.row_factory = sqlite3.Row
+    conn = connect_db()
 
     # Users table
     conn.execute("""
