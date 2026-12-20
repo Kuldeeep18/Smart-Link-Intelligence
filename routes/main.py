@@ -4,7 +4,7 @@ Landing page, dashboard, maintenance, documentation, and chat
 """
 
 import os
-from flask import Blueprint, render_template, request, redirect, url_for, g, jsonify, session, flash, send_file, current_app
+from flask import Blueprint, render_template, request, redirect, url_for, g, jsonify, session, flash, send_file, current_app, abort
 from datetime import datetime
 from decorators import login_required
 from database import query_db
@@ -182,16 +182,13 @@ def chat():
 @main_bp.route("/brochure")
 def brochure():
     """Download the brochure PDF"""
-    try:
-        # File is in the root directory (same level as app.py)
-        # current_app.root_path points to the folder containing app.py
-        file_path = os.path.join(current_app.root_path, 'brochure.pdf')
-        
-        if not os.path.exists(file_path):
-            flash("Brochure file not found.", "danger")
-            return redirect(url_for("main.index"))
+    file_path = os.path.join(current_app.root_path, 'brochure.pdf')
 
-        return send_file(file_path, as_attachment=True, download_name="Binaryfy_Brochure.pdf")
-    except Exception as e:
-        print(f"Error serving brochure: {e}")
-        return redirect(url_for("main.index"))
+    if not os.path.isfile(file_path):
+        abort(404)
+
+    return send_file(
+        file_path,
+        as_attachment=True,
+        download_name="Binaryfy_Brochure.pdf"
+    )

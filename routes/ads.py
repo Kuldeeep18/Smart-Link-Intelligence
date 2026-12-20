@@ -3,7 +3,8 @@ Smart Link Intelligence - Advertisement Routes
 Ad creation, management, and file uploads
 """
 
-from flask import Blueprint, render_template, request, redirect, url_for, flash, send_from_directory, g, current_app
+from flask import Blueprint, render_template, request, redirect, url_for, flash, send_from_directory, g, current_app, abort
+from werkzeug.utils import secure_filename
 from decorators import login_required
 from database import query_db, execute_db
 from config import MEMBERSHIP_TIERS
@@ -128,7 +129,13 @@ def submit_ad():
 @ads_bp.route("/uploads/<filename>")
 def uploaded_file(filename):
     """Serve uploaded files"""
-    return send_from_directory(current_app.config['UPLOAD_FOLDER'], filename)
+    if filename != secure_filename(filename):
+        abort(404)
+
+    return send_from_directory(
+        current_app.config['UPLOAD_FOLDER'],
+        filename
+    )
 
 
 @ads_bp.route("/toggle-ad/<int:ad_id>", methods=["POST"])
