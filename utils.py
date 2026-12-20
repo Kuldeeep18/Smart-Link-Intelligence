@@ -15,8 +15,49 @@ from zoneinfo import ZoneInfo
 from collections import Counter
 from email.message import EmailMessage
 from flask import request, session
+import config
 from database import query_db, execute_db
 from config import SUSPICIOUS_INTERVAL_SECONDS, MULTI_CLICK_THRESHOLD, RETURNING_WINDOW_HOURS
+
+
+def escape_like(value: str) -> str:
+    """Escape SQLite LIKE wildcards (`%`, `_`) and the `!` escape character."""
+    return value.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+
+
+def escape_like_pattern(value: str) -> str:
+    """Wrap a user search string in wildcards with LIKE metacharacters escaped for `ESCAPE '!'`."""
+    return f"%{escape_like(value)}%"
+
+def sanitize_csv_cell(value):
+    """Prefix formula-like strings with a quote so spreadsheets read them as text."""
+    if not isinstance(value, str) or not value.strip():
+        return value
+    if value[0] in ("\t", "\r") or value.lstrip(" \t\r\n")[0] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
+def validate_password_strength(password: str) -> list[str]:
+    """Return the password-strength errors for ``password`` (empty if valid).
+
+    Shared by signup and the Settings password change so both enforce
+    exactly the same rules with exactly the same messages.
+    """
+    if not password:
+        return ["Password is required"]
+    errors = []
+    if len(password) < 8:
+        errors.append("Password must be at least 8 characters long")
+    if not re.search(r"[A-Z]", password):
+        errors.append("Password must contain at least one uppercase letter")
+    if not re.search(r"[a-z]", password):
+        errors.append("Password must contain at least one lowercase letter")
+    if not re.search(r"\d", password):
+        errors.append("Password must contain at least one number")
+    if not re.search(r'[!@#$%^&*(),.?":{}|<>]', password):
+        errors.append("Password must contain at least one special character")
+    return errors
 
 
 def utcnow() -> datetime:
@@ -304,16 +345,23 @@ geo_cache = {}
 
 
 def get_client_ip():
-    """Get the best available client IP address, checking proxy headers"""
-    # Check X-Forwarded-For (standard for proxies)
-    if request.headers.getlist("X-Forwarded-For"):
-        return request.headers.getlist("X-Forwarded-For")[0].split(',')[0].strip()
-    
-    # Check X-Real-IP (common alternative)
-    if request.headers.get("X-Real-IP"):
-        return request.headers.get("X-Real-IP")
-        
-    # Fallback to direct connection
+    """Return the client IP, honoring proxy headers only when TRUST_PROXY_HEADERS is enabled."""
+    if getattr(config, "TRUST_PROXY_HEADERS", False):
+        hops = [
+            ip.strip()
+            for header in request.headers.getlist("X-Forwarded-For")
+            for ip in header.split(",")
+            if ip.strip()
+        ]
+        if hops:
+            hop_count = max(1, int(getattr(config, "PROXY_HOP_COUNT", 1) or 1))
+            idx = max(0, len(hops) - hop_count)
+            return hops[idx]
+
+        real_ip = (request.headers.get("X-Real-IP") or "").strip()
+        if real_ip:
+            return real_ip
+
     return request.remote_addr or "unknown"
 
 

@@ -484,8 +484,12 @@
               <span class="metric-heading">Total Clicks</span>
               <div class="metric-number">{{ "{:,}".format(totals.total or 0) }}</div>
               <div class="metric-trend">
-                <span class="trend-indicator"><i class="bi bi-arrow-up-short"></i> +12%</span>
-                <span class="trend-period">vs last week</span>
+                {% if totals.clicks_trend and totals.clicks_trend.has_prior %}
+                  <span class="trend-indicator"><i class="bi bi-arrow-{{ 'up' if totals.clicks_trend.direction == 'up' else ('down' if totals.clicks_trend.direction == 'down' else 'right') }}-short"></i> {{ totals.clicks_trend.label }}</span>
+                  <span class="trend-period">vs last week</span>
+                {% else %}
+                  <span class="trend-period">No prior week data</span>
+                {% endif %}
               </div>
             </div>
           </div>
@@ -501,8 +505,12 @@
               <span class="metric-heading">Unique Visitors</span>
               <div class="metric-number">{{ "{:,}".format(totals.unique_visitors or 0) }}</div>
               <div class="metric-trend">
-                <span class="trend-indicator"><i class="bi bi-arrow-up-short"></i> +8%</span>
-                <span class="trend-period">vs last week</span>
+                {% if totals.visitors_trend and totals.visitors_trend.has_prior %}
+                  <span class="trend-indicator"><i class="bi bi-arrow-{{ 'up' if totals.visitors_trend.direction == 'up' else ('down' if totals.visitors_trend.direction == 'down' else 'right') }}-short"></i> {{ totals.visitors_trend.label }}</span>
+                  <span class="trend-period">vs last week</span>
+                {% else %}
+                  <span class="trend-period">No prior week data</span>
+                {% endif %}
               </div>
             </div>
           </div>
@@ -535,7 +543,7 @@
             <div>
               <span class="meta-label">Behavior Rule</span>
               <span class="badge meta-badge-cyan">
-                {{ behavior_rule.rule_name if behavior_rule else '250_Members_LeadTest' }}
+                {{ behavior_rule.rule_name if behavior_rule else 'Default Rule' }}
               </span>
             </div>
           </div>

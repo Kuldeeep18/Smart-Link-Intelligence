@@ -44,6 +44,10 @@ document.addEventListener('DOMContentLoaded', function () {
     // --- Specific Logic for SIGNUP Page ---
     if (document.getElementById('signupForm')) {
         // Password strength checker
+        let usernameAvailable = null;
+           let emailAvailable = null;
+           let usernameTimer;
+         let emailTimer;
         function checkPasswordStrength(pw) {
             const requirements = {
                 length: pw.length >= 8,
@@ -124,17 +128,72 @@ document.addEventListener('DOMContentLoaded', function () {
             });
         }
 
-        if (username) {
-            username.addEventListener('input', function () {
-                validateField(this, /^[a-zA-Z0-9_]{3,20}$/);
-            });
-        }
+        async function checkAvailability(field, type) {
+    const regex = type === 'username'
+        ? /^[a-zA-Z0-9_]{3,20}$/
+        : /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-        if (email) {
-            email.addEventListener('input', function () {
-                validateField(this, /^[^\s@]+@[^\s@]+\.[^\s@]+$/);
-            });
+    if (!validateField(field, regex)) return;
+
+    const feedback = field.nextElementSibling.nextElementSibling;
+    const validFeedback = feedback.nextElementSibling;
+
+    try {
+        const response = await fetch('/check-availability', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                type: type,
+                value: field.value.trim()
+            })
+        });
+
+        if (!response.ok) throw new Error('Request failed');
+
+        const result = await response.json();
+
+        if (type === 'username') usernameAvailable = result.available;
+        else emailAvailable = result.available;
+
+        field.classList.toggle('is-valid', result.available);
+        field.classList.toggle('is-invalid', !result.available);
+
+        if (result.available) {
+            validFeedback.textContent = result.message;
+        } else {
+            feedback.textContent = result.message;
         }
+    } catch (error) {
+        if (type === 'username') usernameAvailable = null;
+        else emailAvailable = null;
+    }
+}
+
+if (username) {
+    username.addEventListener('input', function () {
+        clearTimeout(usernameTimer);
+        usernameAvailable = null;
+
+        if (!validateField(this, /^[a-zA-Z0-9_]{3,20}$/)) return;
+
+        usernameTimer = setTimeout(() => {
+            checkAvailability(this, 'username');
+        }, 400);
+    });
+}
+
+if (email) {
+    email.addEventListener('input', function () {
+        clearTimeout(emailTimer);
+        emailAvailable = null;
+
+        if (!validateField(this, /^[^\s@]+@[^\s@]+\.[^\s@]+$/)) return;
+
+        emailTimer = setTimeout(() => {
+            checkAvailability(this, 'email');
+        }, 400);
+    });
+}
 
         // Submission
         form.addEventListener('submit', function (event) {
@@ -154,7 +213,15 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
             }
 
-            if (!isTermsAccepted || !isUsernameValid || !isEmailValid || !isPasswordValid || !isConfirmPasswordValid) {
+            if (
+    !isTermsAccepted ||
+    !isUsernameValid ||
+    !isEmailValid ||
+    !isPasswordValid ||
+    !isConfirmPasswordValid ||
+    usernameAvailable === false ||
+    emailAvailable === false
+) {
                 event.preventDefault();
                 const firstInvalid = form.querySelector('.is-invalid');
                 if (firstInvalid) {

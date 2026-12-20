@@ -7,8 +7,9 @@ from datetime import datetime, timedelta
 from flask import Blueprint, render_template, request, redirect, url_for, flash, g
 from werkzeug.security import check_password_hash, generate_password_hash
 from decorators import login_required
-from database import query_db, execute_db
+from database import query_db, execute_db, get_user_preferences, save_user_preferences
 from config import MEMBERSHIP_TIERS
+from utils import validate_password_strength
 
 user_bp = Blueprint('user', __name__)
 
@@ -27,7 +28,8 @@ def settings():
     # Track settings view
     track_user_activity(g.user["id"], "view_settings", "Viewed account settings")
     
-    return render_template("settings.html", total_links=total_links, total_clicks=total_clicks)
+    return render_template("settings.html", total_links=total_links, total_clicks=total_clicks,
+                           preferences=get_user_preferences(g.user["id"]))
 
 
 @user_bp.route("/settings/update", methods=["POST"])
@@ -40,21 +42,35 @@ def update_settings():
     email = request.form.get("email", "").strip()
     current_password = request.form.get("current_password", "").strip()
     new_password = request.form.get("new_password", "").strip()
-    
+    confirm_new_password = request.form.get("confirm_new_password", "").strip()
+
+    # Validate a password change before writing anything, so a rejected
+    # change leaves both the stored hash and the email untouched.
+    if new_password:
+        if not current_password:
+            flash("Current password is required to change your password", "danger")
+            return redirect(url_for("user.settings"))
+        if not check_password_hash(g.user["password_hash"], current_password):
+            flash("Current password is incorrect", "danger")
+            return redirect(url_for("user.settings"))
+        password_errors = validate_password_strength(new_password)
+        if new_password != confirm_new_password:
+            password_errors.append("Passwords do not match")
+        if password_errors:
+            for error in password_errors:
+                flash(error, "danger")
+            return redirect(url_for("user.settings"))
+
     # Update email if provided
     if email:
         execute_db("UPDATE users SET email = ? WHERE id = ?", [email, g.user["id"]])
-    
-    # Update password if provided
-    if current_password and new_password:
-        if check_password_hash(g.user["password_hash"], current_password):
-            new_hash = generate_password_hash(new_password)
-            execute_db("UPDATE users SET password_hash = ? WHERE id = ?", [new_hash, g.user["id"]])
-            flash("Password updated successfully", "success")
-        else:
-            flash("Current password is incorrect", "danger")
-            return redirect(url_for("user.settings"))
-    
+
+    # Update password if provided (already validated above)
+    if new_password:
+        new_hash = generate_password_hash(new_password)
+        execute_db("UPDATE users SET password_hash = ? WHERE id = ?", [new_hash, g.user["id"]])
+        flash("Password updated successfully", "success")
+
     track_user_activity(g.user["id"], "update_settings", "Updated account security/email settings")
     flash("Settings updated successfully", "success")
     return redirect(url_for("user.settings"))
@@ -67,8 +83,29 @@ def update_preferences():
     # Import here to avoid circular imports
     from admin_panel import track_user_activity
     
-    # For now, just show success message
-    # In a real app, you'd store these preferences in the database
+    # Only accept the values the form actually offers, so a tampered
+    # POST can't store arbitrary strings that later break the page.
+    default_behavior = request.form.get("default_behavior", "standard")
+    if default_behavior not in ("standard", "progression"):
+        flash("Invalid default link behavior", "danger")
+        return redirect(url_for("user.settings"))
+
+    try:
+        analytics_retention = int(request.form.get("analytics_retention", "90"))
+    except (TypeError, ValueError):
+        analytics_retention = -1
+    if analytics_retention not in (30, 90, 365, 0):
+        flash("Invalid analytics retention period", "danger")
+        return redirect(url_for("user.settings"))
+
+    # Unchecked checkboxes are simply absent from the form data.
+    save_user_preferences(g.user["id"], {
+        "default_behavior": default_behavior,
+        "analytics_retention": analytics_retention,
+        "email_notifications": 1 if request.form.get("email_notifications") else 0,
+        "auto_generate_codes": 1 if request.form.get("auto_generate_codes") else 0,
+    })
+
     track_user_activity(g.user["id"], "update_preferences", "Updated user preferences")
     
     flash("Preferences updated successfully", "success")
@@ -94,6 +131,7 @@ def delete_account():
     execute_db("DELETE FROM visits WHERE link_id IN (SELECT id FROM links WHERE user_id = ?)", [g.user["id"]])
     execute_db("DELETE FROM links WHERE user_id = ?", [g.user["id"]])
     execute_db("DELETE FROM personalized_ads WHERE user_id = ?", [g.user["id"]])
+    execute_db("DELETE FROM user_preferences WHERE user_id = ?", [g.user["id"]])
     execute_db("DELETE FROM users WHERE id = ?", [g.user["id"]])
     
     from flask import session
@@ -228,11 +266,10 @@ def behavior_rules():
             """
             INSERT INTO behavior_rules (user_id, rule_name, returning_window_hours, interested_threshold, engaged_threshold, 
                                         requests_per_ip_per_minute, requests_per_ip_per_hour, requests_per_link_per_minute,
-                                        burst_threshold, suspicious_threshold, ddos_threshold, 
-                                        rapid_click_limit, health_kill_switch, detection_window_minutes, is_default)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                        burst_threshold, suspicious_threshold, ddos_threshold, is_default)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            [g.user["id"], "Default Rule", 48, 2, 3, 60, 1000, 500, 100, 10, 50, 0.3, 5, 5, 1]
+            [g.user["id"], "Default Rule", 48, 2, 3, 60, 1000, 500, 100, 10, 50, 1]
         )
         user_rules = query_db(
             "SELECT * FROM behavior_rules WHERE user_id = ? ORDER BY is_default DESC, rule_name ASC",
@@ -245,21 +282,43 @@ def behavior_rules():
     return render_template("behavior_rules.html", user_rules=user_rules)
 
 
+def _parse_behavior_rule_form():
+    """Parse and validate behavior rule form inputs; flash and return None on error."""
+    rule_name = request.form.get("rule_name", "").strip()
+    if not rule_name:
+        flash("Rule name is required", "danger")
+        return None
+
+    try:
+        returning_window_hours = int(request.form.get("returning_window_hours", 48))
+        interested_threshold = int(request.form.get("interested_threshold", 2))
+        engaged_threshold = int(request.form.get("engaged_threshold", 3))
+    except (TypeError, ValueError):
+        flash("Window hours and thresholds must be valid integers", "danger")
+        return None
+
+    if returning_window_hours < 1 or interested_threshold < 1 or engaged_threshold < 1:
+        flash("Window hours and thresholds must be at least 1", "danger")
+        return None
+
+    if engaged_threshold <= interested_threshold:
+        flash("Engaged threshold must be higher than interested threshold", "danger")
+        return None
+
+    return rule_name, returning_window_hours, interested_threshold, engaged_threshold
+
+
 @user_bp.route("/behavior-rules/create", methods=["POST"])
 @login_required
 def create_behavior_rule():
     """Create a new behavior rule"""
     # Import here to avoid circular imports
     from admin_panel import track_user_activity
-    
-    rule_name = request.form.get("rule_name", "").strip()
-    returning_window_hours = int(request.form.get("returning_window_hours", 48))
-    interested_threshold = int(request.form.get("interested_threshold", 2))
-    engaged_threshold = int(request.form.get("engaged_threshold", 3))
-    
-    if engaged_threshold <= interested_threshold:
-        flash("Engaged threshold must be higher than interested threshold", "danger")
+
+    parsed = _parse_behavior_rule_form()
+    if parsed is None:
         return redirect(url_for("user.behavior_rules"))
+    rule_name, returning_window_hours, interested_threshold, engaged_threshold = parsed
         
     # Check if user already has 5 rules (limit)
     existing_count = query_db("SELECT COUNT(*) as count FROM behavior_rules WHERE user_id = ?", [g.user["id"]], one=True)["count"]
@@ -298,20 +357,10 @@ def update_behavior_rule(rule_id):
         flash("Rule not found", "danger")
         return redirect(url_for("user.behavior_rules"))
         
-    rule_name = request.form.get("rule_name", "").strip()
-    returning_window_hours = int(request.form.get("returning_window_hours", 48))
-    interested_threshold = int(request.form.get("interested_threshold", 2))
-    engaged_threshold = int(request.form.get("engaged_threshold", 3))
-    
-    
-    # Validation
-    if not rule_name:
-        flash("Rule name is required", "danger")
+    parsed = _parse_behavior_rule_form()
+    if parsed is None:
         return redirect(url_for("user.behavior_rules"))
-    
-    if engaged_threshold <= interested_threshold:
-        flash("Engaged threshold must be higher than interested threshold", "danger")
-        return redirect(url_for("user.behavior_rules"))
+    rule_name, returning_window_hours, interested_threshold, engaged_threshold = parsed
         
     # Update the rule
     execute_db(
@@ -352,6 +401,7 @@ def delete_behavior_rule(rule_id):
             flash("Cannot delete the only remaining rule", "danger")
             return redirect(url_for("user.behavior_rules"))
     
+    execute_db("UPDATE links SET behavior_rule_id = NULL WHERE behavior_rule_id = ?", [rule_id])
     execute_db("DELETE FROM behavior_rules WHERE id = ?", [rule_id])
     track_user_activity(g.user["id"], "delete_rule", f"Deleted behavior rule: {rule['rule_name']}")
     flash("Behavior rule deleted successfully", "success")

@@ -4,8 +4,10 @@ Refactored Flask application with modular structure
 """
 
 import os
+import sys
 from flask import Flask, g, session
-from config import DATABASE, FLASK_CONFIG, USER_SESSION_KEY
+from flask import render_template
+from config import DATABASE, FLASK_CONFIG, USER_SESSION_KEY, validate_secret_key
 from database import ensure_db, close_db, query_db
 from ddos_protection import DDoSProtection
 
@@ -27,6 +29,19 @@ def create_app() -> Flask:
     # Configure Flask app
     for key, value in FLASK_CONFIG.items():
         app.config[key] = value
+
+    # Fail fast (strict mode) or warn loudly when sessions would be signed
+    # with the public default secret. Debug/testing runs stay quiet:
+    # FLASK_DEBUG / pytest mark those, since app.debug is only switched on
+    # later by app.run(debug=True).
+    validate_secret_key(
+        app.config.get("SECRET_KEY"),
+        debug=app.debug or os.environ.get("FLASK_DEBUG", "").strip().lower()
+        in {"1", "true", "yes", "on"},
+        testing=bool(app.config.get("TESTING"))
+        or "PYTEST_CURRENT_TEST" in os.environ
+        or "pytest" in sys.modules,
+    )
     
     # Set up request handlers
     app.before_request(_before_request)
@@ -50,6 +65,17 @@ def create_app() -> Flask:
     app.register_blueprint(links_bp)
     app.register_blueprint(user_bp)
     app.register_blueprint(ads_bp)
+
+        # Register custom error handlers
+    @app.errorhandler(404)
+    def not_found_error(error):
+        return render_template("404.html"), 404
+
+    @app.errorhandler(500)
+    def internal_error(error):
+        return render_template("500.html"), 500
+
+   
     # Note: Analytics routes temporarily integrated into other modules
     
     @app.context_processor
@@ -92,12 +118,13 @@ def _before_request():
             # 2. Admin routes (so admins can login and manage)
             # 3. The maintenance page itself
             # 4. Admin login page specifically
+            # 5. Health check (uptime probes must work during maintenance)
             from flask import request
             
             is_exempt = (
                 (request.endpoint and 'static' in request.endpoint) or
                 request.path.startswith('/admin') or
-                request.endpoint == 'main.maintenance'
+                request.endpoint in ('main.maintenance', 'main.health')
             )
             
             if not (is_admin or is_exempt):
