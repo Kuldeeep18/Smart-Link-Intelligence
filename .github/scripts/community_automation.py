@@ -109,6 +109,19 @@ def meaningful_body_length(pr_body: str) -> int:
     return len(HTML_COMMENT_RE.sub("", pr_body or "").strip())
 
 
+def validate_wocs_merge_labels(label_names: list[str]) -> tuple[bool, str]:
+    """Verify exact WOCS pre-merge labels (`wocs` + exactly one `level 1`/`level 2`/`level 3`)."""
+    exact = set(label_names)
+    if "wocs" not in exact:
+        return False, "Missing exact lowercase label `wocs`."
+    levels = [lbl for lbl in ("level 1", "level 2", "level 3") if lbl in exact]
+    if len(levels) == 0:
+        return False, "Missing exact level label (`level 1`, `level 2`, or `level 3`)."
+    if len(levels) > 1:
+        return False, f"Multiple level labels found ({', '.join(levels)}); keep exactly one."
+    return True, levels[0]
+
+
 def infer_level_label(issue: dict[str, Any] | None) -> str | None:
     if not issue:
         return None
@@ -472,9 +485,40 @@ def evaluate_pr(client: GitHubClient, pr: dict[str, Any], merged_today: dict[str
         ))
         return False
 
-    # Merge.
-    level = infer_level_label(linked)
-    client.add_labels(num, [ELIGIBLE_ISSUE_LABEL] + ([level] if level else []))
+    # Apply and strictly verify exact WOCS + single level label BEFORE merging.
+    exact_pr_labels = [str(lbl.get("name", "")) for lbl in pr.get("labels", [])]
+    existing_levels = [lbl for lbl in ("level 1", "level 2", "level 3") if lbl in exact_pr_labels]
+    if len(existing_levels) > 1:
+        _comment_once(client, comments, num, f"multiple-levels:{short}", (
+            f"Hi @{author} 👋 — this PR has multiple WOCS level labels ({', '.join(f'`{l}`' for l in existing_levels)}). "
+            "Per `MERGING_RULES.md`, keep **exactly one** of `level 1`, `level 2`, or `level 3` before merging."
+        ))
+        return False
+
+    level = existing_levels[0] if existing_levels else infer_level_label(linked)
+    if not level:
+        _comment_once(client, comments, num, f"missing-level:{inum}", (
+            f"Hi @{author} 👋 — this PR passes checks, but neither this PR nor linked issue #{inum} has an exact "
+            "WOCS level label (`level 1`, `level 2`, or `level 3`). Per `MERGING_RULES.md`, labels must be added "
+            "**before** merging — waiting for a maintainer to set the level label."
+        ))
+        return False
+
+    desired_labels = [lbl for lbl in (ELIGIBLE_ISSUE_LABEL, level) if lbl not in exact_pr_labels]
+    if desired_labels:
+        client.add_labels(num, desired_labels)
+        if not client.dry_run:
+            refreshed = client.get_pr(num)
+            if refreshed is not None:
+                exact_pr_labels = [str(lbl.get("name", "")) for lbl in refreshed.get("labels", [])]
+        else:
+            exact_pr_labels = exact_pr_labels + [l for l in desired_labels if l not in exact_pr_labels]
+
+    labels_ok, labels_detail = validate_wocs_merge_labels(exact_pr_labels)
+    if not labels_ok:
+        print(f"PR #{num}: refusing to merge — pre-merge WOCS label check failed ({labels_detail}).")
+        return False
+
     client.merge(num, sha)
     merged_today[key] += 1
     client.comment(num, (

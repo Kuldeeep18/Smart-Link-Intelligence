@@ -104,6 +104,7 @@
                                         <form method="POST"
                                             action="{{ url_for('user.set_default_behavior_rule', rule_id=rule.id) }}"
                                             class="d-inline">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                             <button type="submit" class="btn btn-sm btn-outline-success"
                                                 title="Set as Default">
                                                 <i class="bi bi-check-circle"></i>
@@ -125,6 +126,7 @@
                                             action="{{ url_for('user.delete_behavior_rule', rule_id=rule.id) }}"
                                             class="d-inline"
                                             onsubmit="return confirm('Are you sure you want to delete this rule?')">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                             <button type="submit" class="btn btn-sm btn-outline-danger"
                                                 title="Delete Rule">
                                                 <i class="bi bi-trash"></i>
@@ -164,6 +166,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <form method="POST" action="" id="editRuleForm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="modal-body">
                     <div class="col-12 mb-3">
                         <label class="form-label fw-semibold">
@@ -227,6 +230,7 @@
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <form method="POST" action="{{ url_for('user.create_behavior_rule') }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="modal-body">
                     <div class="col-12 mb-3">
                         <label class="form-label fw-semibold">

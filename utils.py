@@ -94,7 +94,7 @@ def get_link_password_hash(link):
         return None
 
 
-def send_email(to_email, subject, html_content):
+def send_email(to_email, subject, html_content, mock_full_content=False):
     """Send email using SMTP"""
     EMAIL_USER = os.getenv("EMAIL_USER")
     EMAIL_PASS = os.getenv("EMAIL_PASS")
@@ -103,7 +103,12 @@ def send_email(to_email, subject, html_content):
         print("--- MOCK EMAIL SENDING (Missing Credentials) ---")
         print(f"To: {to_email}")
         print(f"Subject: {subject}")
-        print(f"Content: {html_content[:100]}...")  # Truncate for log
+
+        if mock_full_content:
+            print(f"Content: {html_content}")
+        else:
+            print(f"Content: {html_content[:100]}...")
+
         print("------------------------------------------------")
         return
 

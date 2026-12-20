@@ -808,13 +808,45 @@ def delete_link(link_id):
 def update_link():
     """Update an existing link's redirect URLs"""
     try:
-        data = request.get_json()
-        link_id = data.get("id")
-        primary_url = data.get("primary_url", "").strip()
-        returning_url = data.get("returning_url", "").strip()
-        cta_url = data.get("cta_url", "").strip()
-        
-        if not link_id or not primary_url:
+        data = request.get_json(silent=True)
+        if not isinstance(data, dict):
+            return jsonify({"success": False, "message": "Invalid JSON payload"}), 400
+
+        raw_link_id = data.get("id")
+        if isinstance(raw_link_id, bool):
+            return jsonify({"success": False, "message": "Invalid link ID"}), 400
+        if isinstance(raw_link_id, int):
+            link_id = raw_link_id
+        elif isinstance(raw_link_id, str):
+            stripped_id = raw_link_id.strip()
+            if not stripped_id or not (stripped_id.isascii() and stripped_id.isdigit()):
+                return jsonify({"success": False, "message": "Invalid link ID"}), 400
+            try:
+                link_id = int(stripped_id)
+            except (ValueError, TypeError):
+                return jsonify({"success": False, "message": "Invalid link ID"}), 400
+        else:
+            return jsonify({"success": False, "message": "Invalid link ID"}), 400
+
+        if link_id < 1 or link_id > (1 << 63) - 1:
+            return jsonify({"success": False, "message": "Invalid link ID"}), 400
+
+        raw_primary_url = data.get("primary_url")
+        raw_returning_url = data.get("returning_url", "")
+        raw_cta_url = data.get("cta_url", "")
+
+        if (
+            not isinstance(raw_primary_url, str)
+            or not isinstance(raw_returning_url, str)
+            or not isinstance(raw_cta_url, str)
+        ):
+            return jsonify({"success": False, "message": "URL fields must be strings"}), 400
+
+        primary_url = raw_primary_url.strip()
+        returning_url = raw_returning_url.strip()
+        cta_url = raw_cta_url.strip()
+
+        if not primary_url:
             return jsonify({"success": False, "message": "Link ID and Primary URL are required"}), 400
             
         behavior_rule = data.get("behavior_rule")

@@ -11,6 +11,7 @@
       </div>
       <div class="card-body p-4">
         <form method="POST" id="loginForm" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <!-- Username/Email Field -->
           <div class="mb-3">
             <label for="username" class="form-label fw-semibold">
@@ -54,8 +55,7 @@
                 Remember me
               </label>
             </div>
-            <a href="#" class="text-decoration-none small">Forgot password?</a>
-          </div>
+<a href="{{ url_for('auth.forgot_password') }}" class="text-decoration-none small">Forgot password?</a>          </div>
 
           <!-- Submit Button -->
           <div class="d-grid mb-3">

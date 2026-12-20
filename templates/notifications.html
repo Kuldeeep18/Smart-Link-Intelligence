@@ -31,6 +31,7 @@
                         <small class="text-muted">{{ n.created_at[:16] }}</small>
                         <form action="{{ url_for('user.delete_notification', notification_id=n.id) }}" method="POST"
                             class="d-inline">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                             <button type="submit" class="btn btn-link p-0 text-muted delete-btn"
                                 title="Delete notification">
                                 <i class="bi bi-trash3"></i>

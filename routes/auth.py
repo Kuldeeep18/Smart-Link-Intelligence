@@ -6,14 +6,70 @@ Login, signup, logout, and related functionality
 import re
 import sqlite3
 from datetime import datetime, timedelta
-from flask import Blueprint, render_template, request, redirect, url_for, flash, session, jsonify, g
+from flask import Blueprint, render_template, request, redirect, url_for, flash, session, jsonify, g, current_app
 from werkzeug.security import generate_password_hash, check_password_hash
 from database import query_db, execute_db
+from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from config import USER_SESSION_KEY
 from utils import send_email, validate_password_strength
 
 auth_bp = Blueprint('auth', __name__)
 
+def validate_password(password):
+    """Validate password strength and return a list of errors."""
+    errors = []
+
+    if len(password) < 8:
+        errors.append("Password must be at least 8 characters long")
+    if not re.search(r'[A-Z]', password):
+        errors.append("Password must contain at least one uppercase letter")
+    if not re.search(r'[a-z]', password):
+        errors.append("Password must contain at least one lowercase letter")
+    if not re.search(r'\d', password):
+        errors.append("Password must contain at least one number")
+    if not re.search(r'[!@#$%^&*(),.?":{}|<>]', password):
+        errors.append("Password must contain at least one special character")
+
+    return errors
+
+
+def generate_password_reset_token(user):
+    serializer = URLSafeTimedSerializer(
+        current_app.secret_key,
+        salt="password-reset"
+    )
+
+    return serializer.dumps({
+        "user_id": user["id"],
+        "password_hash": user["password_hash"][-16:]
+    })
+
+
+def verify_password_reset_token(token):
+    serializer = URLSafeTimedSerializer(
+        current_app.secret_key,
+        salt="password-reset"
+    )
+
+    try:
+        data = serializer.loads(token, max_age=3600)
+
+        user = query_db(
+            "SELECT * FROM users WHERE id = ?",
+            [data["user_id"]],
+            one=True
+        )
+
+        if not user:
+            return None
+
+        if user["password_hash"][-16:] != data["password_hash"]:
+            return None
+
+        return user
+
+    except (BadSignature, SignatureExpired, KeyError, TypeError, ValueError):
+        return None
 
 @auth_bp.route("/signup", methods=["GET", "POST"])
 def signup():
@@ -251,3 +307,91 @@ def logout():
     session.pop(USER_SESSION_KEY, None)
     flash("Logged out", "info")
     return redirect(url_for("auth.login"))
+
+
+@auth_bp.route("/forgot-password", methods=["GET", "POST"])
+def forgot_password():
+    if request.method == "POST":
+        email = request.form.get("email", "").strip().lower()
+
+        user = query_db(
+            "SELECT * FROM users WHERE email = ?",
+            [email],
+            one=True
+        )
+
+        if user:
+            token = generate_password_reset_token(user)
+
+            reset_url = url_for(
+                "auth.reset_password",
+                token=token,
+                _external=True
+            )
+
+            html_content = render_template(
+                "emails/password_reset.html",
+                username=user["username"],
+                reset_url=reset_url,
+                current_year=datetime.now().year
+            )
+
+            send_email(
+                user["email"],
+                "Reset Your Smart Link Intelligence Password",
+                html_content,
+                mock_full_content=True
+            )
+
+            from admin_panel import track_user_activity
+            track_user_activity(user["id"], "password_reset_requested")
+
+        flash(
+            "If an account exists for that email, we've sent a reset link",
+            "info"
+        )
+        return redirect(url_for("auth.forgot_password"))
+
+    return render_template("forgot_password.html")
+
+
+@auth_bp.route("/reset-password/<token>", methods=["GET", "POST"])
+def reset_password(token):
+    user = verify_password_reset_token(token)
+
+    if not user:
+        flash(
+            "This password reset link is invalid or has expired. Please request a new one.",
+            "danger"
+        )
+        return redirect(url_for("auth.forgot_password"))
+
+    if request.method == "POST":
+        password = request.form.get("password", "")
+        confirm_password = request.form.get("confirm_password", "")
+
+        errors = validate_password(password)
+
+        if password != confirm_password:
+            errors.append("Passwords do not match")
+
+        if errors:
+            for error in errors:
+                flash(error, "danger")
+
+            return render_template("reset_password.html", token=token)
+
+        new_password_hash = generate_password_hash(password)
+
+        execute_db(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            [new_password_hash, user["id"]]
+        )
+
+        from admin_panel import track_user_activity
+        track_user_activity(user["id"], "password_reset_completed")
+
+        flash("Your password has been reset successfully. Please log in.", "success")
+        return redirect(url_for("auth.login"))
+
+    return render_template("reset_password.html", token=token)
