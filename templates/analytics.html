@@ -405,7 +405,7 @@
                 </a>
               </li>
               <li>
-                <a class="dropdown-item py-2 d-flex align-items-center gap-2" href="{{ link.primary_url }}" target="_blank">
+                <a class="dropdown-item py-2 d-flex align-items-center gap-2" href="{{ link.primary_url }}" target="_blank" rel="noopener noreferrer">
                   <i class="bi bi-box-arrow-up-right text-muted"></i> Visit Target URL
                 </a>
               </li>
@@ -527,7 +527,7 @@
             </div>
             <div class="overflow-hidden">
               <span class="meta-label">Original URL</span>
-              <a href="{{ link.primary_url }}" target="_blank" class="meta-link d-block text-truncate" title="{{ link.primary_url }}">
+              <a href="{{ link.primary_url }}" target="_blank" rel="noopener noreferrer" class="meta-link d-block text-truncate" title="{{ link.primary_url }}">
                 {{ link.primary_url }}
               </a>
             </div>
@@ -1035,7 +1035,7 @@
                   <td class="small">
                     {% if visitor.latitude and visitor.longitude %}
                     <a href="https://www.google.com/maps?q={{ visitor.latitude }},{{ visitor.longitude }}"
-                      target="_blank" class="text-decoration-none text-dark" onclick="event.stopPropagation()">
+                      target="_blank" rel="noopener noreferrer" class="text-decoration-none text-dark" onclick="event.stopPropagation()">
                       {{ visitor.country }}
                     </a>
                     {% else %}
@@ -1045,7 +1045,7 @@
                   <td class="small">
                     {% if visitor.latitude and visitor.longitude %}
                     <a href="https://www.google.com/maps?q={{ visitor.latitude }},{{ visitor.longitude }}"
-                      target="_blank" class="text-decoration-none text-dark" onclick="event.stopPropagation()">
+                      target="_blank" rel="noopener noreferrer" class="text-decoration-none text-dark" onclick="event.stopPropagation()">
                       {{ visitor.city if visitor.city and visitor.city != 'Unknown' else 'N/A' }}
                     </a>
                     {% else %}
@@ -1057,7 +1057,7 @@
                   <td class="small">
                     {% if visitor.latitude and visitor.longitude %}
                     <a href="https://www.google.com/maps?q={{ visitor.latitude }},{{ visitor.longitude }}"
-                      target="_blank"
+                      target="_blank" rel="noopener noreferrer"
                       class="text-decoration-none d-flex align-items-center gap-1 text-primary fw-medium"
                       onclick="event.stopPropagation()">
                       <svg width="12" height="12" fill="currentColor" viewBox="0 0 16 16">
@@ -1202,7 +1202,7 @@
         <div class="d-flex gap-2 justify-content-center flex-wrap">
           <a href="https://api.qrserver.com/v1/create-qr-code/?size=600x600&data={{ url_for('links.redirect_link', code=link.code, _external=True) }}" 
              download="smart-link-{{ link.code }}-qr.png" 
-             target="_blank"
+             target="_blank" rel="noopener noreferrer"
              class="btn btn-primary rounded-pill px-4 py-2 d-flex align-items-center gap-2">
             <i class="bi bi-download"></i> Download QR
           </a>

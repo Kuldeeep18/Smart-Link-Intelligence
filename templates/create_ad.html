@@ -345,7 +345,7 @@
                   %}</small>
               </td>
               <td>
-                <a href="{{ ad.cta_url }}" target="_blank" class="text-decoration-none small">
+                <a href="{{ ad.cta_url }}" target="_blank" rel="noopener noreferrer" class="text-decoration-none small">
                   {{ ad.cta_url[:30] }}{% if ad.cta_url|length > 30 %}...{% endif %}
                   <i class="bi bi-box-arrow-up-right ms-1"></i>
                 </a>

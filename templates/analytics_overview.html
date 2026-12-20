@@ -211,7 +211,7 @@
                     <i class="bi bi-bar-chart"></i>
                   </a>
                   <a class="btn btn-outline-success" href="{{ url_for('links.redirect_link', code=link.code) }}"
-                    target="_blank" title="Open Link">
+                    target="_blank" rel="noopener noreferrer" title="Open Link">
                     <i class="bi bi-box-arrow-up-right"></i>
                   </a>
                   <a class="btn btn-outline-info edit-link-btn" data-link-id="{{ link.id }}"
