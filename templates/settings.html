@@ -60,7 +60,15 @@
               <div class="col-md-6">
                 <label class="form-label fw-semibold">New Password</label>
                 <input type="password" name="new_password" class="form-control" placeholder="Enter new password">
-                <div class="form-text">Leave blank to keep current password</div>
+                <div class="form-text">Leave blank to keep current password. At least 8 characters, with
+                  uppercase, lowercase, a number and a special character.</div>
+              </div>
+
+              <div class="col-md-6">
+                <label class="form-label fw-semibold">Confirm New Password</label>
+                <input type="password" name="confirm_new_password" class="form-control"
+                  placeholder="Repeat new password">
+                <div class="form-text">Required when changing your password</div>
               </div>
 
               <div class="col-12 mt-4">
@@ -89,8 +97,8 @@
               <div class="col-md-6">
                 <label class="form-label fw-semibold">Default Link Behavior</label>
                 <select name="default_behavior" class="form-select">
-                  <option value="standard">Standard Redirect</option>
-                  <option value="progression">Progression Redirect</option>
+                  <option value="standard" {% if preferences.default_behavior == 'standard' %}selected{% endif %}>Standard Redirect</option>
+                  <option value="progression" {% if preferences.default_behavior == 'progression' %}selected{% endif %}>Progression Redirect</option>
                 </select>
                 <div class="form-text">Default behavior for new links</div>
               </div>
@@ -98,10 +106,10 @@
               <div class="col-md-6">
                 <label class="form-label fw-semibold">Analytics Retention</label>
                 <select name="analytics_retention" class="form-select">
-                  <option value="30">30 Days</option>
-                  <option value="90" selected>90 Days</option>
-                  <option value="365">1 Year</option>
-                  <option value="0">Forever</option>
+                  <option value="30" {% if preferences.analytics_retention == 30 %}selected{% endif %}>30 Days</option>
+                  <option value="90" {% if preferences.analytics_retention == 90 %}selected{% endif %}>90 Days</option>
+                  <option value="365" {% if preferences.analytics_retention == 365 %}selected{% endif %}>1 Year</option>
+                  <option value="0" {% if preferences.analytics_retention == 0 %}selected{% endif %}>Forever</option>
                 </select>
                 <div class="form-text">How long to keep analytics data</div>
               </div>
@@ -109,7 +117,7 @@
               <div class="col-12">
                 <div class="form-check form-switch">
                   <input class="form-check-input" type="checkbox" name="email_notifications" id="emailNotifications"
-                    checked>
+                    {% if preferences.email_notifications %}checked{% endif %}>
                   <label class="form-check-label fw-semibold" for="emailNotifications">
                     Email Notifications
                   </label>
@@ -120,7 +128,7 @@
               <div class="col-12">
                 <div class="form-check form-switch">
                   <input class="form-check-input" type="checkbox" name="auto_generate_codes" id="autoGenerateCodes"
-                    checked>
+                    {% if preferences.auto_generate_codes %}checked{% endif %}>
                   <label class="form-check-label fw-semibold" for="autoGenerateCodes">
                     Auto-generate Link Codes
                   </label>

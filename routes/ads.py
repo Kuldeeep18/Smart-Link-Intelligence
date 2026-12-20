@@ -165,7 +165,7 @@ def toggle_ad(ad_id):
 def delete_ad(ad_id):
     """Delete an ad"""
     # Import here to avoid circular imports
-    from admin_panel import track_user_activity
+    from admin_panel import track_user_activity, delete_ad_records
     
     # Check if ad belongs to current user
     ad = query_db(
@@ -178,7 +178,7 @@ def delete_ad(ad_id):
         return redirect(url_for("ads.create_ad"))
     
     track_user_activity(g.user["id"], "delete_ad", f"Deleted personal ad: {ad['title']}")
-    execute_db("DELETE FROM personalized_ads WHERE id = ?", [ad_id])
+    delete_ad_records(ad_id, ad["image_filename"])
     flash("Ad has been deleted", "success")
     return redirect(url_for("ads.create_ad"))
 

@@ -16,10 +16,10 @@ import csv
 import io
 from datetime import datetime, timedelta
 from functools import wraps
-from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, Response, g
+from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, Response, g, current_app
 from werkzeug.security import check_password_hash, generate_password_hash
 from config import DATABASE
-from utils import escape_like_pattern
+from utils import escape_like_pattern, sanitize_csv_cell
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
 
@@ -103,6 +103,24 @@ def query_db(query: str, args=None, one=False):
     rows = cur.fetchall()
     cur.close()
     return (rows[0] if rows else None) if one else rows
+
+def _parse_positive_int(raw, default):
+    """Parse an integer >= 1, returning default on non-numeric input or clamping < 1."""
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return default
+    return max(1, value)
+
+
+def _parse_grid_position(raw):
+    """Parse ad grid_position; return None unless it is an integer in (1, 2, 3)."""
+    try:
+        pos = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return pos if pos in (1, 2, 3) else None
+
 
 def execute_db(query: str, args=None):
     """Execute database command"""
@@ -227,6 +245,12 @@ def ensure_admin_tables():
             ["admin", ADMIN_PASSWORD_HASH]
         )
     
+    # Indexes for admin hot-path queries
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_user_activity_user_id_timestamp ON user_activity(user_id, timestamp)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_user_activity_timestamp ON user_activity(timestamp)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ad_impressions_user_id ON ad_impressions(user_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ad_impressions_timestamp ON ad_impressions(timestamp)")
+
     conn.commit()
     conn.close()
 
@@ -542,15 +566,28 @@ def delete_user(user_id):
         return jsonify({"success": False, "message": "User not found"}), 404
     
     try:
+        user_ads = query_db("SELECT image_filename FROM personalized_ads WHERE user_id = ?", [user_id])
         # Delete in correct order due to foreign key constraints
-        execute_db("DELETE FROM ad_impressions WHERE user_id = ?", [user_id])
+        execute_db(
+            "DELETE FROM ad_impressions WHERE user_id = ? OR link_id IN (SELECT id FROM links WHERE user_id = ?) OR ad_id IN (SELECT id FROM personalized_ads WHERE user_id = ?)",
+            [user_id, user_id, user_id],
+        )
+        execute_db(
+            "DELETE FROM ad_display_assignments WHERE target_user_id = ? OR ad_id IN (SELECT id FROM personalized_ads WHERE user_id = ?)",
+            [user_id, user_id],
+        )
         execute_db("DELETE FROM user_activity WHERE user_id = ?", [user_id])
+        execute_db("DELETE FROM notification_dismissals WHERE user_id = ?", [user_id])
         execute_db("DELETE FROM visits WHERE link_id IN (SELECT id FROM links WHERE user_id = ?)", [user_id])
         execute_db("DELETE FROM ddos_events WHERE link_id IN (SELECT id FROM links WHERE user_id = ?)", [user_id])
         execute_db("DELETE FROM personalized_ads WHERE user_id = ?", [user_id])
         execute_db("DELETE FROM behavior_rules WHERE user_id = ?", [user_id])
+        execute_db("DELETE FROM security_profiles WHERE user_id = ?", [user_id])
         execute_db("DELETE FROM links WHERE user_id = ?", [user_id])
         execute_db("DELETE FROM users WHERE id = ?", [user_id])
+
+        for row in user_ads:
+            cleanup_unused_ad_image(row["image_filename"])
         
         # Log admin activity
         log_admin_activity("delete_user", "user", user_id, f"Deleted user: {user['username']}")
@@ -661,11 +698,15 @@ def create_ad_for_user(user_id):
         description = request.form.get('description', '').strip()
         cta_text = request.form.get('cta_text', '').strip()
         cta_url = request.form.get('cta_url', '').strip()
-        grid_position = int(request.form.get('grid_position', 1))
+        grid_position = _parse_grid_position(request.form.get('grid_position', 1))
         background_color = request.form.get('background_color', '#667eea')
         text_color = request.form.get('text_color', '#ffffff')
         icon = request.form.get('icon', '🚀')
         
+        if grid_position is None:
+            flash("Grid position must be 1, 2, or 3", "danger")
+            return render_template('admin/create_ad_for_user.html', user=user)
+
         if not all([title, description, cta_text, cta_url]):
             flash("All fields are required", "danger")
             return render_template('admin/create_ad_for_user.html', user=user)
@@ -696,7 +737,10 @@ def create_admin_ad():
         cta_text = request.form.get('cta_text', '').strip()
         cta_url = request.form.get('cta_url', '').strip()
         ad_type = request.form.get('ad_type', 'custom')
-        grid_position = int(request.form.get('grid_position', 1))
+        grid_position = _parse_grid_position(request.form.get('grid_position', 1))
+        if grid_position is None:
+            flash("Grid position must be 1, 2, or 3", "danger")
+            return render_template('admin/create_admin_ad.html')
         
         # If user_id is not provided, try to find a default user
         if not user_id:
@@ -789,6 +833,36 @@ def toggle_ad(ad_id):
         "new_status": new_status
     })
 
+def cleanup_unused_ad_image(image_filename):
+    """Delete an uploaded ad image from UPLOAD_FOLDER if no remaining ads reference it."""
+    if not image_filename:
+        return
+    remaining = query_db(
+        "SELECT 1 FROM personalized_ads WHERE image_filename = ? LIMIT 1",
+        [image_filename],
+        one=True,
+    )
+    if remaining:
+        return
+    upload_folder = current_app.config.get("UPLOAD_FOLDER")
+    if not upload_folder:
+        return
+    safe_name = os.path.basename(image_filename)
+    if safe_name != image_filename:
+        return
+    full_path = os.path.join(upload_folder, safe_name)
+    if os.path.isfile(full_path):
+        os.remove(full_path)
+
+
+def delete_ad_records(ad_id, image_filename=None):
+    """Delete an ad along with its assignments, impressions, and unused image file."""
+    execute_db("DELETE FROM ad_display_assignments WHERE ad_id = ?", [ad_id])
+    execute_db("DELETE FROM ad_impressions WHERE ad_id = ?", [ad_id])
+    execute_db("DELETE FROM personalized_ads WHERE id = ?", [ad_id])
+    cleanup_unused_ad_image(image_filename)
+
+
 @admin_bp.route('/ads/<int:ad_id>/delete', methods=['POST'])
 @admin_required
 def delete_ad(ad_id):
@@ -797,9 +871,7 @@ def delete_ad(ad_id):
     if not ad:
         return jsonify({"success": False, "message": "Ad not found"}), 404
     
-    # Delete ad impressions first
-    execute_db("DELETE FROM ad_impressions WHERE ad_id = ?", [ad_id])
-    execute_db("DELETE FROM personalized_ads WHERE id = ?", [ad_id])
+    delete_ad_records(ad_id, ad["image_filename"])
     
     log_admin_activity("delete_ad", "ad", ad_id, f"Deleted ad: {ad['title']}")
     
@@ -944,7 +1016,7 @@ def broadcast():
 def analytics():
     """Advanced analytics dashboard"""
     # Date range filter
-    days = int(request.args.get('days', 30))
+    days = _parse_positive_int(request.args.get('days', 30), 30)
     start_date = datetime.utcnow() - timedelta(days=days)
     
     # Revenue analytics
@@ -1052,7 +1124,7 @@ def analytics():
 @admin_required
 def activity():
     """User activity monitoring"""
-    page = int(request.args.get('page', 1))
+    page = _parse_positive_int(request.args.get('page', 1), 1)
     per_page = 50
     user_filter = request.args.get('user', '').strip()
     activity_filter = request.args.get('activity', '').strip()
@@ -1121,9 +1193,9 @@ def export_users():
     # Write data
     for user in users_data:
         writer.writerow([
-            user['username'], 
-            user['email'], 
-            user['membership_tier'] or 'free', 
+            sanitize_csv_cell(user['username']),
+            sanitize_csv_cell(user['email']),
+            sanitize_csv_cell(user['membership_tier'] or 'free'),
             user['link_count'], 
             user['total_clicks'], 
             f"${user['total_revenue']:.2f}",
@@ -1144,11 +1216,11 @@ def export_revenue():
     """Export revenue data to CSV (Ad Summary)"""
     # Get all ads with their total revenue and impressions
     revenue_data = query_db("""
-        SELECT pa.title, u.username, pa.is_active,
+        SELECT pa.title, COALESCE(u.username, 'System') AS username, pa.is_active,
                COALESCE(COUNT(ai.id), 0) as impressions,
                COALESCE(SUM(ai.revenue), 0) as total_revenue
         FROM personalized_ads pa
-        JOIN users u ON pa.user_id = u.id
+        LEFT JOIN users u ON pa.user_id = u.id
         LEFT JOIN ad_impressions ai ON pa.id = ai.ad_id
         GROUP BY pa.id
         ORDER BY total_revenue DESC
@@ -1167,8 +1239,8 @@ def export_revenue():
         status = 'Active' if ad['is_active'] else 'Not Active'
         writer.writerow([
             i,
-            ad['title'],
-            ad['username'],
+            sanitize_csv_cell(ad['title']),
+            sanitize_csv_cell(ad['username']),
             status,
             ad['impressions'],
             f"${ad['total_revenue']:.2f}"

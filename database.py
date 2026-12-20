@@ -8,15 +8,29 @@ import sqlite3
 from flask import g
 from config import DATABASE
 
+# How long SQLite waits for a locked database before giving up. Keeping
+# the connect timeout and PRAGMA in one place means every connection in
+# this module behaves the same under concurrent requests.
+BUSY_TIMEOUT_MS = 10_000
+
+
+def connect_db(database=None):
+    """Open a SQLite connection with the app's timeout settings."""
+    conn = sqlite3.connect(
+        DATABASE if database is None else database,
+        timeout=BUSY_TIMEOUT_MS / 1000,
+    )
+    conn.row_factory = sqlite3.Row
+    conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+    # Enable WAL mode for better concurrency
+    conn.execute("PRAGMA journal_mode=WAL")
+    return conn
+
 
 def get_db():
     """Get database connection"""
     if "db" not in g:
-        g.db = sqlite3.connect(DATABASE, timeout=10) # 10 seconds timeout
-        g.db.row_factory = sqlite3.Row
-        
-        # Enable WAL mode for better concurrency
-        g.db.execute("PRAGMA journal_mode=WAL")
+        g.db = connect_db()
     return g.db
 
 
@@ -44,7 +58,7 @@ def close_db(error):
 
 def ensure_column(table_name, column_name, column_definition):
     """Ensure a column exists in a table"""
-    conn = sqlite3.connect(DATABASE)
+    conn = connect_db()
     try:
         conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_definition}")
         conn.commit()
@@ -58,8 +72,7 @@ def ensure_column(table_name, column_name, column_definition):
 
 def ensure_db():
     """Ensure database and tables exist"""
-    conn = sqlite3.connect(DATABASE)
-    conn.row_factory = sqlite3.Row
+    conn = connect_db()
 
     # Users table
     conn.execute("""
@@ -233,5 +246,72 @@ def ensure_db():
         )
     """)
     
+    # Per-user application preferences (Settings page)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS user_preferences (
+            user_id INTEGER PRIMARY KEY,
+            default_behavior TEXT NOT NULL DEFAULT 'standard',
+            analytics_retention INTEGER NOT NULL DEFAULT 90,
+            email_notifications INTEGER NOT NULL DEFAULT 1,
+            auto_generate_codes INTEGER NOT NULL DEFAULT 1,
+            updated_at TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+    """)
+
+    # Indexes for hot-path queries
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_visits_link_id_ts ON visits(link_id, ts)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_visits_link_id_session_id ON visits(link_id, session_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_links_user_id_created_at ON links(user_id, created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_ddos_events_link_id_detected_at ON ddos_events(link_id, detected_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_notification_dismissals_user_id_notification_id ON notification_dismissals(user_id, notification_id)")
+
     conn.commit()
     conn.close()
+
+# Defaults shown on the Settings page before a user saves anything.
+# They match the values the form used to hard-code in the template.
+DEFAULT_PREFERENCES = {
+    "default_behavior": "standard",
+    "analytics_retention": 90,
+    "email_notifications": 1,
+    "auto_generate_codes": 1,
+}
+
+
+def get_user_preferences(user_id):
+    """Return a user's saved preferences, or the defaults if none saved."""
+    row = query_db(
+        "SELECT default_behavior, analytics_retention, email_notifications, "
+        "auto_generate_codes FROM user_preferences WHERE user_id = ?",
+        [user_id],
+        one=True,
+    )
+    if row is None:
+        return dict(DEFAULT_PREFERENCES)
+    return {key: row[key] for key in DEFAULT_PREFERENCES}
+
+
+def save_user_preferences(user_id, preferences):
+    """Insert or update a user's preferences (one row per user)."""
+    execute_db(
+        """
+        INSERT INTO user_preferences (
+            user_id, default_behavior, analytics_retention,
+            email_notifications, auto_generate_codes, updated_at
+        ) VALUES (?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(user_id) DO UPDATE SET
+            default_behavior = excluded.default_behavior,
+            analytics_retention = excluded.analytics_retention,
+            email_notifications = excluded.email_notifications,
+            auto_generate_codes = excluded.auto_generate_codes,
+            updated_at = excluded.updated_at
+        """,
+        [
+            user_id,
+            preferences["default_behavior"],
+            preferences["analytics_retention"],
+            preferences["email_notifications"],
+            preferences["auto_generate_codes"],
+        ],
+    )

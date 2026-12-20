@@ -11,7 +11,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from database import query_db, execute_db
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from config import USER_SESSION_KEY
-from utils import send_email
+from utils import send_email, validate_password_strength
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -113,10 +113,9 @@ def signup():
             elif query_db("SELECT id FROM users WHERE email = ?", [email], one=True):
                 errors.append("Email address already registered")
 
-        # Password validation
+        # Password validation (same rules as the Settings password change)
         if password:
-           errors.extend(validate_password(password))
-
+            errors.extend(validate_password_strength(password))
 
         # Password confirmation validation
         if password and confirm_password and password != confirm_password:
@@ -180,37 +179,54 @@ def signup():
 @auth_bp.route("/check-availability", methods=["POST"])
 def check_availability():
     """AJAX endpoint to check username/email availability during signup"""
-    data = request.get_json()
-    field_type = data.get("type")  # "username" or "email"
-    value = data.get("value", "").strip()
-    
+    data = request.get_json(silent=True) or {}
+
+    if not isinstance(data, dict):
+        return jsonify({"available": False, "message": "Invalid request"}), 400
+
+    field_type = data.get("type")
+    value = data.get("value")
+
+    if not isinstance(field_type, str) or not isinstance(value, str):
+        return jsonify({"available": False, "message": "Invalid request"}), 400
+
+    value = value.strip()
+
     if not value:
-        return jsonify({"available": False, "message": "Value is required"})
-    
+        return jsonify({"available": False, "message": "Value is required"}), 400
+
     if field_type == "username":
-        value = value.lower()
         if not re.match(r'^[a-zA-Z0-9_]{3,20}$', value):
-            return jsonify({"available": False, "message": "Invalid username format"})
-        
-        exists = query_db("SELECT id FROM users WHERE username = ?", [value], one=True)
+            return jsonify({"available": False, "message": "Invalid username format"}), 400
+
+        value = value.lower()
+        exists = query_db(
+            "SELECT id FROM users WHERE username = ?", [value], one=True
+        )
+
         if exists:
             return jsonify({"available": False, "message": "Username already taken"})
-        else:
-            return jsonify({"available": True, "message": "Username available"})
-            
+
+        return jsonify({"available": True, "message": "Username available"})
+
     elif field_type == "email":
-        value = value.lower()
         email_pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+
         if not re.match(email_pattern, value):
-            return jsonify({"available": False, "message": "Invalid email format"})
-        
-        exists = query_db("SELECT id FROM users WHERE email = ?", [value], one=True)
+            return jsonify({"available": False, "message": "Invalid email format"}), 400
+
+        value = value.lower()
+        exists = query_db(
+            "SELECT id FROM users WHERE email = ?", [value], one=True
+        )
+
         if exists:
             return jsonify({"available": False, "message": "Email already registered"})
-        else:
-            return jsonify({"available": True, "message": "Email available"})
-    
-    return jsonify({"available": False, "message": "Invalid request"})
+
+        return jsonify({"available": True, "message": "Email available"})
+
+    return jsonify({"available": False, "message": "Invalid request"}), 400
+
 
 
 @auth_bp.route("/login", methods=["GET", "POST"])
