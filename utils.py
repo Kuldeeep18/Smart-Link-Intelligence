@@ -336,6 +336,9 @@ def attention_decay(visits):
 def detect_device(user_agent: str) -> str:
     """Detect device type from user agent string"""
     ua = user_agent.lower()
+    # iPad UAs also carry "Mobile", so check the iPad token before the phone rules
+    if "ipad" in ua:
+        return "Tablet"
     if "mobile" in ua or "android" in ua or "iphone" in ua:
         return "Mobile"
     elif "tablet" in ua or "ipad" in ua:
@@ -743,6 +746,9 @@ def parse_browser(user_agent: str) -> str:
         version = match.group(1) if match else ""
         return f"Firefox ({version})" if version else "Firefox"
     
+    if "chromium" in ua:
+        return "Chromium"
+
     if "safari" in ua and "chrome" not in ua:
         import re
         match = re.search(r'version/(\d+[\.\d]*)', ua)
@@ -754,10 +760,7 @@ def parse_browser(user_agent: str) -> str:
         match = re.search(r'(?:msie |rv:)(\d+[\.\d]*)', ua)
         version = match.group(1) if match else ""
         return f"Internet Explorer ({version})" if version else "Internet Explorer"
-    
-    if "chromium" in ua:
-        return "Chromium"
-    
+
     return "Unknown Browser"
 
 
@@ -786,16 +789,7 @@ def parse_os(user_agent: str) -> str:
     if "windows" in ua:
         return "Windows"
     
-    # macOS
-    if "mac os x" in ua:
-        import re
-        match = re.search(r'mac os x (\d+[_\.]\d+)', ua)
-        if match:
-            version = match.group(1).replace('_', '.')
-            return f"macOS {version}"
-        return "macOS"
-    
-    # iOS
+    # iOS (checked before macOS: iPhone/iPad UAs contain "like Mac OS X")
     if "iphone" in ua:
         import re
         match = re.search(r'iphone os (\d+[_\.]\d+)', ua)
@@ -805,7 +799,16 @@ def parse_os(user_agent: str) -> str:
         return "iOS (iPhone)"
     if "ipad" in ua:
         return "iOS (iPad)"
-    
+
+    # macOS
+    if "mac os x" in ua:
+        import re
+        match = re.search(r'mac os x (\d+[_\.]\d+)', ua)
+        if match:
+            version = match.group(1).replace('_', '.')
+            return f"macOS {version}"
+        return "macOS"
+
     # Android
     if "android" in ua:
         import re
