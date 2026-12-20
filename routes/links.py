@@ -4,6 +4,7 @@ Link creation, redirection, password protection, and deletion
 """
 
 import os
+import re
 import sqlite3
 import csv
 import io
@@ -21,10 +22,49 @@ from utils import (
     get_client_ip, hash_value, detect_region, detect_device, 
     get_detailed_location, parse_browser, parse_os, get_isp_info,
     classify_behavior, detect_suspicious, decide_target, evaluate_state,
-    trust_score, attention_decay, country_to_continent, normalize_isp
+    trust_score, attention_decay, country_to_continent, normalize_isp, sanitize_csv_cell
 )
 
 links_bp = Blueprint('links', __name__)
+
+_PREVIEW_BOT_RE = re.compile(
+    r"(?:"
+    r"facebookexternalhit|facebot|twitterbot|linkedinbot|telegrambot|"
+    r"discordbot|slackbot|skypeuripreview|whatsapp/\d|pinterestbot|redditbot|"
+    r"applebot|googlebot|bingbot|yandexbot|duckduckbot|baiduspider|"
+    r"embedly|vkshare|w3c_validator|link\s*preview|"
+    r"\b(?:bot|crawler|spider|slurp)\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def is_preview_bot(user_agent: str) -> bool:
+    """Return True for link-preview/crawler bots, without catching in-app browsers."""
+    if not user_agent:
+        return False
+    return bool(_PREVIEW_BOT_RE.search(user_agent))
+
+
+def detect_ua_referrer(user_agent: str) -> str:
+    """Detect social app referrer from User-Agent without misclassifying Android WebView."""
+    ua_lower = (user_agent or "").lower()
+    if "instagram" in ua_lower:
+        return "Instagram"
+    if any(
+        x in ua_lower
+        for x in ("fban", "fbav", "fb_iab", "fbios", "messenger", "fb4a")
+    ):
+        return "Facebook"
+    if any(x in ua_lower for x in ("whatsapp", "wa/")):
+        return "WhatsApp"
+    if any(x in ua_lower for x in ("twitter", "twitterbot")):
+        return "Twitter"
+    if "linkedin" in ua_lower:
+        return "LinkedIn"
+    if "telegram" in ua_lower:
+        return "Telegram"
+    return ""
 
 
 @links_bp.route("/create", methods=["POST"])
@@ -282,46 +322,7 @@ def redirect_link(code):
     # 2. Check User-Agent for social media apps (they often strip referrer)
     # This takes priority over HTTP Referer to detect WhatsApp, Instagram, etc.
     if not referrer:
-        ua_lower = user_agent.lower()
-        
-        # WhatsApp detection - comprehensive patterns
-        # WhatsApp uses different User-Agents depending on platform:
-        # - Android: Contains "WhatsApp" or "wv)" (WebView)
-        # - iOS: Often just shows as Safari but with specific patterns
-        # - Desktop: May show as Chrome/Edge
-        if any(x in ua_lower for x in [
-            'whatsapp',           # Direct WhatsApp identifier
-            'wa/',                # WhatsApp short form
-            'wv)',                # Android WebView (commonly used by WhatsApp)
-        ]):
-            referrer = 'WhatsApp'
-        
-        # Instagram detection
-        elif 'instagram' in ua_lower:
-            referrer = 'Instagram'
-        
-        # Facebook detection - covers app and messenger
-        elif any(x in ua_lower for x in [
-            'fban',               # Facebook App
-            'fbav',               # Facebook App Version
-            'fb_iab',             # Facebook In-App Browser
-            'fbios',              # Facebook iOS
-            'messenger',          # Facebook Messenger
-            'fb4a',               # Facebook for Android
-        ]):
-            referrer = 'Facebook'
-        
-        # Twitter/X detection
-        elif any(x in ua_lower for x in ['twitter', 'twitterbot']):
-            referrer = 'Twitter'
-        
-        # LinkedIn detection
-        elif 'linkedin' in ua_lower:
-            referrer = 'LinkedIn'
-        
-        # Telegram detection
-        elif 'telegram' in ua_lower:
-            referrer = 'Telegram'
+        referrer = detect_ua_referrer(user_agent)
     
     # 3. Check HTTP Referer header
     if not referrer:
@@ -401,13 +402,7 @@ def redirect_link(code):
     target_url = decide_target(link, behavior, per_session_count)
 
     # Bot Detection - Filter out preview bots to prevent double counting
-    # Case-insensitive and broader matching
-    ua_lower = user_agent.lower()
-    bot_keywords = [
-        'whatsapp', 'telegram', 'facebook', 'twitter', 'linkedin', 
-        'discord', 'skype', 'slack', 'bot', 'crawl', 'spider', 'preview'
-    ]
-    is_bot = any(keyword in ua_lower for keyword in bot_keywords)
+    is_bot = is_preview_bot(user_agent)
     
     # DEBUG: Print to console to verify (will show in server logs)
     if is_bot:
@@ -707,12 +702,7 @@ def password_protected(code):
 
                 
                 # Bot Detection
-                ua_lower = user_agent.lower()
-                bot_keywords = [
-                    'whatsapp', 'telegram', 'facebook', 'twitter', 'linkedin', 
-                    'discord', 'skype', 'slack', 'bot', 'crawl', 'spider', 'preview'
-                ]
-                is_bot = any(keyword in ua_lower for keyword in bot_keywords)
+                is_bot = is_preview_bot(user_agent)
 
                 if is_bot:
                     print(f"DEBUG: Bot detected (Password)! UA='{user_agent}' -> IGNORING visit.")
@@ -802,6 +792,8 @@ def delete_link(link_id):
         execute_db("DELETE FROM visits WHERE link_id = ?", [link_id])
         # Delete DDoS events
         execute_db("DELETE FROM ddos_events WHERE link_id = ?", [link_id])
+        # Delete ad impressions referencing this link
+        execute_db("DELETE FROM ad_impressions WHERE link_id = ?", [link_id])
         # Delete the link
         execute_db("DELETE FROM links WHERE id = ?", [link_id])
         
@@ -880,6 +872,26 @@ def update_link():
         return jsonify({"success": False, "message": "An error occurred while updating the link"}), 500
 
 # Analytics routes (temporarily placed here due to file system issues)
+def _compute_week_trend(current_count, previous_count):
+    """Compute 7-day vs prior 7-day percentage delta for analytics metric cards."""
+    if previous_count <= 0:
+        return {
+            "has_prior": False,
+            "pct": None,
+            "direction": "flat",
+            "label": "No prior week data",
+        }
+    pct = round(((current_count - previous_count) / previous_count) * 100)
+    direction = "up" if pct > 0 else ("down" if pct < 0 else "flat")
+    sign = "+" if pct > 0 else ""
+    return {
+        "has_prior": True,
+        "pct": pct,
+        "direction": direction,
+        "label": f"{sign}{pct}%",
+    }
+
+
 @links_bp.route("/links/<code>")
 @login_or_admin_required
 def analytics(code):
@@ -954,7 +966,7 @@ def analytics(code):
         # Charts and attention use the full history. Only keep session
         # counters for the displayed rows, including their older visits.
         visits_raw = query_db(
-            "SELECT ts, session_id, is_suspicious FROM visits "
+            "SELECT ts, session_id, ip_hash, is_suspicious FROM visits "
             "WHERE link_id = ? ORDER BY ts ASC",
             [link["id"]],
         )
@@ -964,11 +976,25 @@ def analytics(code):
         suspicious_count = 0
         local_days = []
         local_hours = []
+        seven_days_ago = now - timedelta(days=7)
+        fourteen_days_ago = now - timedelta(days=14)
+        current_clicks = 0
+        previous_clicks = 0
+        current_visitors = set()
+        previous_visitors = set()
         for row in visits_raw:
             timestamp = datetime.fromisoformat(row["ts"])
             local_days.append(timestamp.weekday())
             local_hours.append(timestamp.hour)
             suspicious_count += row["is_suspicious"] == 1
+            if timestamp >= seven_days_ago:
+                current_clicks += 1
+                if row["ip_hash"]:
+                    current_visitors.add(row["ip_hash"])
+            elif timestamp >= fourteen_days_ago:
+                previous_clicks += 1
+                if row["ip_hash"]:
+                    previous_visitors.add(row["ip_hash"])
             sid = row["session_id"]
             if sid in displayed:
                 session_counts[sid] += 1
@@ -1054,7 +1080,9 @@ def analytics(code):
             "suspicious": suspicious_count,
             "curious": curious_count,
             "interested": interested_count,
-            "engaged": engaged_count
+            "engaged": engaged_count,
+            "clicks_trend": _compute_week_trend(current_clicks, previous_clicks),
+            "visitors_trend": _compute_week_trend(len(current_visitors), len(previous_visitors)),
         }
         
         # Get region distribution (grouped by continent) - using COUNT(*) for total clicks
@@ -1461,16 +1489,16 @@ def export_csv(code_id):
     
     # Region
     for r in region_data:
-        writer.writerow(['Continent', r['location'], r['count']])
+        writer.writerow(['Continent', sanitize_csv_cell(r['location']), r['count']])
     
     # Cities
     for c in city_data:
         city_country = f"{c['city']}, {c['country']}" if c['country'] else c['city']
-        writer.writerow(['City', city_country, c['count']])
+        writer.writerow(['City', sanitize_csv_cell(city_country), c['count']])
         
     # Device
     for d in device_data:
-        writer.writerow(['Device', d['device'], d['count']])
+        writer.writerow(['Device', sanitize_csv_cell(d['device']), d['count']])
         
     # Hourly
     for h, c in hour_counts.items():

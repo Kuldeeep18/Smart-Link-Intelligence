@@ -14,6 +14,21 @@ from chatbot import get_chat_response
 main_bp = Blueprint('main', __name__)
 
 
+@main_bp.route("/health")
+def health():
+    """Unauthenticated health check for Docker/Render/uptime probes.
+
+    Runs the lightest possible query so a 200 means both the web
+    process and SQLite are responsive. Internal error details are
+    deliberately not returned to anonymous callers.
+    """
+    try:
+        query_db("SELECT 1", one=True)
+    except Exception:
+        return jsonify({"status": "error", "database": "unavailable"}), 503
+    return jsonify({"status": "ok", "database": "ok"}), 200
+
+
 @main_bp.route("/")
 def landing():
     """Landing page"""
@@ -147,10 +162,13 @@ def chat():
     # Import here to avoid circular imports
     from admin_panel import track_user_activity
     
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify({"error": "Invalid request payload"}), 400
     message = data.get("message")
-    if not message:
-        return jsonify({"error": "No message provided"}), 400
+    if not isinstance(message, str) or not message.strip():
+        return jsonify({"error": "Message must be a non-empty string"}), 400
+    message = message.strip()[:500]
     
     response = get_chat_response(message)
     
