@@ -539,14 +539,29 @@
 
 <script>
   function copyToClipboard(text, element) {
-    navigator.clipboard.writeText(text).then(() => {
+    if (typeof window.copyTextToClipboard !== 'function') {
+      return;
+    }
+    window.copyTextToClipboard(text, {
+      successMessage: 'Short link copied to clipboard.'
+    }).then(function (result) {
+      if (!result || !result.ok || !element) return;
+      const originalHtml = element.innerHTML;
       const originalClass = element.className;
-      element.className = 'bi bi-check2 text-success fs-4';
-      setTimeout(() => {
-        element.className = originalClass;
-      }, 2000);
-    }).catch(err => {
-      console.error('Failed to copy: ', err);
+      if (element.tagName === 'BUTTON') {
+        element.innerHTML = '<i class="bi bi-check2 me-2"></i>Copied!';
+        element.classList.add('btn-success', 'text-white');
+        element.classList.remove('btn-light', 'text-primary');
+        setTimeout(() => {
+          element.innerHTML = originalHtml;
+          element.className = originalClass;
+        }, 2000);
+      } else {
+        element.className = 'bi bi-check2 text-success fs-4';
+        setTimeout(() => {
+          element.className = originalClass;
+        }, 2000);
+      }
     });
   }
 
@@ -695,15 +710,20 @@
       }
       window.open(u, '_blank');
     } else {
-      alert('Please enter a target URL first.');
+      if (typeof window.showToast === 'function') {
+        window.showToast('Please enter a target URL first.', 'warning');
+      }
     }
   }
 
   function copyPreviewLink(btn) {
     const linkEl = document.getElementById('previewGeneratedLink');
-    if (!linkEl) return;
+    if (!linkEl || typeof window.copyTextToClipboard !== 'function') return;
     const textToCopy = linkEl.textContent.trim().replace(/\s+/g, '');
-    navigator.clipboard.writeText(textToCopy).then(() => {
+    window.copyTextToClipboard(textToCopy, {
+      successMessage: 'Short link copied to clipboard.'
+    }).then(function (result) {
+      if (!result || !result.ok || !btn) return;
       const origHtml = btn.innerHTML;
       btn.innerHTML = '<i class="bi bi-check2"></i> Copied!';
       btn.classList.remove('btn-success', 'btn-primary');
