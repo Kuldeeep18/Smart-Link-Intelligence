@@ -10,7 +10,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 from werkzeug.security import generate_password_hash, check_password_hash
 from database import query_db, execute_db
 from config import USER_SESSION_KEY
-from utils import send_email
+from utils import send_email, is_valid_email
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -51,11 +51,10 @@ def signup():
 
         # Email validation
         if email:
-            email_pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-            if not re.match(email_pattern, email):
-                errors.append("Please enter a valid email address")
-            elif query_db("SELECT id FROM users WHERE email = ?", [email], one=True):
-                errors.append("Email address already registered")
+           if not is_valid_email(email):
+               errors.append("Please enter a valid email address")
+           elif query_db("SELECT id FROM users WHERE email = ?", [email], one=True):
+               errors.append("Email address already registered")
 
         # Password validation
         if password:
@@ -151,10 +150,9 @@ def check_availability():
             return jsonify({"available": True, "message": "Username available"})
             
     elif field_type == "email":
-        value = value.lower()
-        email_pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-        if not re.match(email_pattern, value):
-            return jsonify({"available": False, "message": "Invalid email format"})
+       value = value.lower()
+       if not is_valid_email(value):
+        return jsonify({"available": False, "message": "Invalid email format"})
         
         exists = query_db("SELECT id FROM users WHERE email = ?", [value], one=True)
         if exists:

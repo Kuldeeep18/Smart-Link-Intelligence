@@ -9,6 +9,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from decorators import login_required
 from database import query_db, execute_db
 from config import MEMBERSHIP_TIERS
+from utils import is_valid_email
 
 user_bp = Blueprint('user', __name__)
 
@@ -36,29 +37,56 @@ def update_settings():
     """Update user settings"""
     # Import here to avoid circular imports
     from admin_panel import track_user_activity
-    
-    email = request.form.get("email", "").strip()
+
+    email = request.form.get("email", "").strip().lower()
     current_password = request.form.get("current_password", "").strip()
     new_password = request.form.get("new_password", "").strip()
-    
+
     # Update email if provided
     if email:
-        execute_db("UPDATE users SET email = ? WHERE id = ?", [email, g.user["id"]])
-    
+        # Validate email format
+        if not is_valid_email(email):
+            flash("Please enter a valid email address", "danger")
+            return redirect(url_for("user.settings"))
+
+        # Check whether another user already owns this email
+        existing_email = query_db(
+            "SELECT id FROM users WHERE email = ? AND id != ?",
+            [email, g.user["id"]],
+            one=True
+        )
+
+        if existing_email:
+            flash("Email address already registered", "danger")
+            return redirect(url_for("user.settings"))
+
+        # Update email
+        execute_db(
+            "UPDATE users SET email = ? WHERE id = ?",
+            [email, g.user["id"]]
+        )
+
     # Update password if provided
     if current_password and new_password:
         if check_password_hash(g.user["password_hash"], current_password):
             new_hash = generate_password_hash(new_password)
-            execute_db("UPDATE users SET password_hash = ? WHERE id = ?", [new_hash, g.user["id"]])
+            execute_db(
+                "UPDATE users SET password_hash = ? WHERE id = ?",
+                [new_hash, g.user["id"]]
+            )
             flash("Password updated successfully", "success")
         else:
             flash("Current password is incorrect", "danger")
             return redirect(url_for("user.settings"))
-    
-    track_user_activity(g.user["id"], "update_settings", "Updated account security/email settings")
+
+    track_user_activity(
+        g.user["id"],
+        "update_settings",
+        "Updated account security/email settings"
+    )
+
     flash("Settings updated successfully", "success")
     return redirect(url_for("user.settings"))
-
 
 @user_bp.route("/settings/preferences", methods=["POST"])
 @login_required

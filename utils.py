@@ -18,6 +18,17 @@ from flask import request, session
 from database import query_db, execute_db
 from config import SUSPICIOUS_INTERVAL_SECONDS, MULTI_CLICK_THRESHOLD, RETURNING_WINDOW_HOURS
 
+def is_valid_email(email: str) -> bool:
+    """Check whether an email address has a valid format."""
+    if not email:
+        return False
+
+    email = email.strip()
+
+    pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"
+
+    return bool(re.match(pattern, email))
+
 
 def utcnow() -> datetime:
     """Get current UTC datetime"""
