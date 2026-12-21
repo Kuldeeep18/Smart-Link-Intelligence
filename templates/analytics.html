@@ -529,9 +529,14 @@
             </div>
             <div class="overflow-hidden">
               <span class="meta-label">Original URL</span>
-              <a href="{{ link.primary_url }}" target="_blank" rel="noopener noreferrer" class="meta-link d-block text-truncate" title="{{ link.primary_url }}">
-                {{ link.primary_url }}
-              </a>
+              <div class="d-flex align-items-center gap-1">
+                <a href="{{ link.primary_url }}" target="_blank" rel="noopener noreferrer" class="meta-link d-block text-truncate" title="{{ link.primary_url }}">
+                  {{ link.primary_url }}
+                </a>
+                <button type="button" class="btn btn-link btn-sm text-muted p-0 lh-1 flex-shrink-0" onclick="copyOriginalUrl(event)" title="Copy original URL" aria-label="Copy original URL">
+                  <i class="bi bi-copy" id="originalUrlCopyIcon"></i>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1200,14 +1205,16 @@
           <img src="https://api.qrserver.com/v1/create-qr-code/?size=240x240&data={{ url_for('links.redirect_link', code=link.code, _external=True) }}"
                alt="Smart Link QR" width="200" height="200" class="img-fluid rounded-3">
         </div>
-        <p class="text-muted small mb-3">Scan this QR code to access your smart link directly, or download the image to share anywhere.</p>
+        <p class="text-muted small mb-3">Scan this QR code to access your smart link directly, or download it in PNG or SVG format.</p>
         <div class="d-flex gap-2 justify-content-center flex-wrap">
-          <a href="https://api.qrserver.com/v1/create-qr-code/?size=600x600&data={{ url_for('links.redirect_link', code=link.code, _external=True) }}" 
-             download="smart-link-{{ link.code }}-qr.png" 
-             target="_blank" rel="noopener noreferrer"
+          <button type="button" onclick="downloadQr('png')"
              class="btn btn-primary rounded-pill px-4 py-2 d-flex align-items-center gap-2">
-            <i class="bi bi-download"></i> Download QR
-          </a>
+            <i class="bi bi-filetype-png"></i> Download PNG
+          </button>
+          <button type="button" onclick="downloadQr('svg')"
+             class="btn btn-outline-primary rounded-pill px-4 py-2 d-flex align-items-center gap-2">
+            <i class="bi bi-filetype-svg"></i> Download SVG
+          </button>
           <button type="button" class="btn btn-outline-secondary rounded-pill px-4 py-2 d-flex align-items-center gap-2" 
                   data-bs-dismiss="modal" data-bs-toggle="modal" data-bs-target="#qrCustomizeModal">
             <i class="bi bi-palette"></i> Customize Design
@@ -1350,13 +1357,16 @@
               <div class="bg-white p-4 rounded-4 shadow-sm mb-4" id="qr-preview-container">
                 <!-- QR Canvas will be injected here -->
               </div>
-              <div class="d-flex gap-2 w-100 max-w-sm justify-content-center">
-                <button class="btn btn-outline-secondary rounded-pill px-4"
+              <div class="d-flex gap-2 w-100 max-w-sm justify-content-center flex-wrap">
+                <button type="button" class="btn btn-outline-secondary rounded-pill px-4"
                   onclick="qrCode.update({ dotsOptions: { type: 'square', color: '#000000' }, cornersSquareOptions: { type: 'square' }, backgroundOptions: { color: '#ffffff' } }); resetInputs();">
                   Reset
                 </button>
-                <button class="btn btn-primary rounded-pill px-5 shadow-sm" onclick="downloadQr()">
-                  Download PNG
+                <button type="button" class="btn btn-primary rounded-pill px-4 shadow-sm d-flex align-items-center gap-2" onclick="downloadQr('png')">
+                  <i class="bi bi-filetype-png"></i> Download PNG
+                </button>
+                <button type="button" class="btn btn-outline-primary rounded-pill px-4 d-flex align-items-center gap-2" onclick="downloadQr('svg')">
+                  <i class="bi bi-filetype-svg"></i> Download SVG
                 </button>
               </div>
             </div>
@@ -1388,7 +1398,9 @@
   <script>
     // Initialize QR Code Styling instance
     let qrCode;
-    const linkUrl = "{{ url_for('links.redirect_link', code=link.code, _external=True) }}";
+    const linkCode = {{ link.code | tojson }};
+    const linkUrl = {{ url_for('links.redirect_link', code=link.code, _external=True) | tojson }};
+    const originalLinkUrl = {{ link.primary_url | tojson }};
 
     document.addEventListener('DOMContentLoaded', function () {
       qrCode = new QRCodeStyling({
@@ -1476,8 +1488,29 @@
       // Reset selection visuals manually if needed, or simple reload
     }
 
-    function downloadQr() {
-      qrCode.download({ name: "smart-link-qr", extension: "png" });
+    async function downloadQr(format) {
+      const ext = (format || 'png').toLowerCase() === 'svg' ? 'svg' : 'png';
+      const safeCode = String(linkCode || 'link').replace(/[^a-zA-Z0-9_-]/g, '-');
+      const fileName = `smart-link-${safeCode}-qr`;
+
+      if (!qrCode || !linkUrl) {
+        if (typeof window.showToast === 'function') {
+          window.showToast('QR code data is unavailable. Please refresh the page.', 'danger');
+        }
+        return;
+      }
+
+      try {
+        await qrCode.download({ name: fileName, extension: ext });
+        if (typeof window.showToast === 'function') {
+          window.showToast(`QR code downloaded as ${fileName}.${ext}`, 'success');
+        }
+      } catch (err) {
+        console.error('QR download failed:', err);
+        if (typeof window.showToast === 'function') {
+          window.showToast(`Failed to download QR code (${ext.toUpperCase()}).`, 'danger');
+        }
+      }
     }
 
     async function downloadPDF() {
@@ -1523,7 +1556,9 @@
         pdf.save('analytics-report-{{ link.code }}.pdf');
       } catch (err) {
         console.error("PDF generation failed:", err);
-        alert("Failed to generate PDF. Check console for details.");
+        if (typeof window.showToast === 'function') {
+          window.showToast("Failed to generate PDF report. Please try again.", 'danger');
+        }
       } finally {
         btn.innerHTML = originalText;
         btn.disabled = false;
@@ -1532,9 +1567,13 @@
 
     function copySmartLink(e) {
       if (e) e.preventDefault();
+      if (typeof window.copyTextToClipboard !== 'function') return;
       const input = document.getElementById('smartLinkInput');
-      const url = input ? input.value : "{{ url_for('links.redirect_link', code=link.code, _external=True) }}";
-      navigator.clipboard.writeText(url).then(function() {
+      const url = input ? input.value : linkUrl;
+      window.copyTextToClipboard(url, {
+        successMessage: 'Short link copied to clipboard.'
+      }).then(function(result) {
+        if (!result || !result.ok) return;
         const copyBtn = document.getElementById('copyLinkBtn');
         const copyBtnText = document.getElementById('copyBtnText');
         const btnCopyIcon = document.getElementById('btnCopyIcon');
@@ -1555,11 +1594,26 @@
             copyBtn.style.backgroundColor = '#2563eb';
           }
         }, 2000);
-      }).catch(function(err) {
-        console.error('Failed to copy: ', err);
+      });
+    }
+
+    function copyOriginalUrl(e) {
+      if (e) e.preventDefault();
+      if (typeof window.copyTextToClipboard !== 'function') return;
+      window.copyTextToClipboard(originalLinkUrl, {
+        successMessage: 'Original URL copied to clipboard.'
+      }).then(function(result) {
+        if (!result || !result.ok) return;
+        const icon = document.getElementById('originalUrlCopyIcon');
+        if (!icon) return;
+        icon.className = 'bi bi-check2 text-success';
+        setTimeout(function() {
+          icon.className = 'bi bi-copy';
+        }, 2000);
       });
     }
   </script>
+  <script src="{{ url_for('static', filename='js/ui_feedback.js') }}"></script>
   <script src="{{ url_for('static', filename='js/main.js') }}?v={{ range(1, 99999) | random }}"></script>
 </body>
 
