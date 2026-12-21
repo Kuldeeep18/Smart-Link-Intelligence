@@ -67,6 +67,23 @@ def detect_ua_referrer(user_agent: str) -> str:
     return ""
 
 
+def parse_max_clicks(raw):
+    """Return (value, error). Empty means no cap."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None, None
+    if isinstance(raw, bool):
+        return None, "Max clicks must be at least 1"
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None, "Max clicks must be at least 1"
+    if isinstance(raw, float) and not raw.is_integer():
+        return None, "Max clicks must be at least 1"
+    if value < 1:
+        return None, "Max clicks must be at least 1"
+    return value, None
+
+
 @links_bp.route("/create", methods=["POST"])
 @login_required
 def create():
@@ -109,6 +126,11 @@ def create():
     primary_url = data.get("primary_url")
     if not primary_url:
         flash("Primary URL is required", "danger")
+        return redirect(url_for("main.index"))
+
+    max_clicks, max_clicks_error = parse_max_clicks(data.get("max_clicks"))
+    if max_clicks_error:
+        flash(max_clicks_error, "danger")
         return redirect(url_for("main.index"))
 
     code = data.get("code") or generate_code()
@@ -166,8 +188,8 @@ def create():
                 (code, primary_url, returning_url, cta_url,
                  behavior_rule, created_at, state, user_id, 
                  behavior_rule_id, security_profile_id, password_hash, expires_at,
-                 preview_image, preview_title, preview_description)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 preview_image, preview_title, preview_description, max_clicks)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
                 code,
@@ -185,6 +207,7 @@ def create():
                 preview_image,
                 preview_title,
                 preview_description,
+                max_clicks,
             ],
         )
     except sqlite3.IntegrityError as e:
@@ -233,6 +256,17 @@ def redirect_link(code):
                 return redirect(url_for("main.landing"))
         except ValueError:
             pass  # Invalid date format, ignore
+
+    # Check click cap: reached cap is treated as expired
+    max_clicks = link["max_clicks"] if "max_clicks" in link.keys() else None
+    if max_clicks is not None:
+        click_count = query_db(
+            "SELECT COUNT(*) as count FROM visits WHERE link_id = ?",
+            [link["id"]], one=True,
+        )["count"]
+        if click_count >= max_clicks:
+            flash("This link has reached its click limit and has expired.", "warning")
+            return redirect(url_for("main.landing"))
 
     # DDoS Protection Check
     link_owner = query_db("SELECT membership_tier, is_premium FROM users WHERE id = ?", [link["user_id"]], one=True)
@@ -848,6 +882,11 @@ def update_link():
 
         if not primary_url:
             return jsonify({"success": False, "message": "Link ID and Primary URL are required"}), 400
+
+        max_clicks_present = "max_clicks" in data
+        max_clicks, max_clicks_error = parse_max_clicks(data.get("max_clicks"))
+        if max_clicks_error:
+            return jsonify({"success": False, "message": max_clicks_error}), 400
             
         behavior_rule = data.get("behavior_rule")
         password = data.get("password")
@@ -885,6 +924,10 @@ def update_link():
                     update_fields.append("password_hash = ?")
                     update_values.append(password_hash)
         
+        if max_clicks_present:
+            update_fields.append("max_clicks = ?")
+            update_values.append(max_clicks)
+
         update_values.append(link_id)
         
         from database import execute_db

@@ -111,6 +111,15 @@
               </div>
 
               <div class="col-md-6">
+                <label for="maxClicks" class="form-label fw-semibold">
+                  <i class="bi bi-cursor me-1"></i>Max Clicks (Optional)
+                </label>
+                <input type="number" name="max_clicks" id="maxClicks" class="form-control form-control-lg"
+                  placeholder="Leave blank for no limit" min="1" step="1">
+                <div class="form-text">Link expires after this many visits</div>
+              </div>
+
+              <div class="col-md-6">
                 <label for="securityProfileId" class="form-label fw-semibold">
                   <i class="bi bi-shield-lock me-1"></i>Security Profile
                   {% if user_tier != 'elite_pro' %}

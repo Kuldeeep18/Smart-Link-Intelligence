@@ -8,9 +8,7 @@ import sqlite3
 from flask import g
 from config import DATABASE
 
-# How long SQLite waits for a locked database before giving up. Keeping
-# the connect timeout and PRAGMA in one place means every connection in
-# this module behaves the same under concurrent requests.
+
 BUSY_TIMEOUT_MS = 10_000
 
 
@@ -106,6 +104,7 @@ def ensure_db():
             auto_disabled INTEGER DEFAULT 0,
             ddos_detected_at TEXT,
             expires_at TEXT,
+            max_clicks INTEGER,
             FOREIGN KEY(user_id) REFERENCES users(id),
             FOREIGN KEY(behavior_rule_id) REFERENCES behavior_rules(id)
         )
@@ -204,6 +203,7 @@ def ensure_db():
     ensure_column("users", "premium_expires_at", "premium_expires_at TEXT")
     ensure_column("users", "premium_expires_at", "premium_expires_at TEXT")
     ensure_column("links", "expires_at", "expires_at TEXT")
+    ensure_column("links", "max_clicks", "max_clicks INTEGER")
 
     # Ensure links preview image and metadata columns
     ensure_column("links", "preview_image", "preview_image TEXT")
