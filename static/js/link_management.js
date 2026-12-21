@@ -14,14 +14,18 @@ document.addEventListener('DOMContentLoaded', function () {
 
                 if (!returningUrl.value.trim() || !ctaUrl.value.trim()) {
                     e.preventDefault();
-                    alert('Please fill in both Returning URL and CTA URL for progressive redirect.');
+                    if (typeof window.showToast === 'function') {
+                        window.showToast('Please fill in both Returning URL and CTA URL for progressive redirect.', 'warning');
+                    }
                     return false;
                 }
             } else if (behaviorRule === 'password_protected') {
                 const password = document.querySelector('input[name="password"]');
                 if (!password.value.trim()) {
                     e.preventDefault();
-                    alert('Please enter a password for the protected link.');
+                    if (typeof window.showToast === 'function') {
+                        window.showToast('Please enter a password for the protected link.', 'warning');
+                    }
                     return false;
                 }
             }
