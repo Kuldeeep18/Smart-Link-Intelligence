@@ -924,6 +924,12 @@ def _compute_week_trend(current_count, previous_count):
     }
 
 
+def _can_view_link_analytics(link):
+    """Allow link owners and authenticated administrators to view analytics."""
+    user = g.get("user")
+    return bool(session.get("admin_uid") or (user and link["user_id"] == user["id"]))
+
+
 @links_bp.route("/links/<code>")
 @login_or_admin_required
 def analytics(code):
@@ -931,11 +937,11 @@ def analytics(code):
     # Import here to avoid circular imports
     from admin_panel import track_user_activity, log_admin_activity
     
-    is_admin = session.get("admin_uid") is not None
+    is_admin = bool(session.get("admin_uid"))
     try:
         link = query_db("SELECT * FROM links WHERE code = ?", [code], one=True)
-        if not link:
-            abort(404)
+        if not link or not _can_view_link_analytics(link):
+            return "Link not found", 404
 
         if g.get("user"):
             track_user_activity(g.user["id"], "view_analytics", f"Viewed analytics for link: {code}")
@@ -1412,11 +1418,12 @@ def analytics_overview():
     )
 
 @links_bp.route("/links/<code_id>/csv")
+@login_or_admin_required
 def export_csv(code_id):
     """Export link analytics as CSV"""
     link = query_db("SELECT * FROM links WHERE code = ?", [code_id], one=True)
 
-    if not link:
+    if not link or not _can_view_link_analytics(link):
         return "Link not found", 404
 
     # Reuse aggregation logic (simplified for export)
@@ -1549,15 +1556,15 @@ def export_csv(code_id):
 
 
 @links_bp.route("/links/<code_id>/export-excel")
-@login_required
+@login_or_admin_required
 def export_link_analytics_excel(code_id):
     """Export detailed visitor log as Excel"""
     # Import here to avoid circular imports
-    from admin_panel import track_user_activity
+    from admin_panel import track_user_activity, log_admin_activity
     
     try:
         link = query_db("SELECT * FROM links WHERE code = ?", [code_id], one=True)
-        if not link:
+        if not link or not _can_view_link_analytics(link):
             return "Link not found", 404
         
         # Use the same unique visitor logic as the analytics route
@@ -1632,7 +1639,10 @@ def export_link_analytics_excel(code_id):
         """
         
         # Track Excel export activity
-        track_user_activity(g.user["id"], "export_analytics", f"Exported detailed visitor log (Excel) for link: {code_id}")
+        if g.get("user"):
+            track_user_activity(g.user["id"], "export_analytics", f"Exported detailed visitor log (Excel) for link: {code_id}")
+        else:
+            log_admin_activity("export_analytics", "link", link["id"], f"Exported detailed visitor log (Excel) for link: {code_id}")
 
         return Response(
             html_content,
