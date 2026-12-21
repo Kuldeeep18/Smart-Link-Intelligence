@@ -193,15 +193,16 @@ def ensure_db():
             updated_at TEXT DEFAULT (datetime('now'))
         )
     """)
-
     # Ensure additional columns exist
     ensure_column("links", "protection_level", "protection_level INTEGER DEFAULT 0")
     ensure_column("links", "auto_disabled", "auto_disabled INTEGER DEFAULT 0")
+    ensure_column("links", "manually_paused", "manually_paused INTEGER DEFAULT 0")
     ensure_column("links", "ddos_detected_at", "ddos_detected_at TEXT")
     ensure_column("links", "password_hash", "password_hash TEXT")
+
     ensure_column("users", "membership_tier", "membership_tier TEXT DEFAULT 'free'")
     ensure_column("users", "premium_expires_at", "premium_expires_at TEXT")
-    ensure_column("users", "premium_expires_at", "premium_expires_at TEXT")
+
     ensure_column("links", "expires_at", "expires_at TEXT")
     ensure_column("links", "max_clicks", "max_clicks INTEGER")
 
@@ -217,7 +218,6 @@ def ensure_db():
     ensure_column("behavior_rules", "burst_threshold", "burst_threshold INTEGER DEFAULT 100")
     ensure_column("behavior_rules", "suspicious_threshold", "suspicious_threshold INTEGER DEFAULT 10")
     ensure_column("behavior_rules", "ddos_threshold", "ddos_threshold INTEGER DEFAULT 50")
-    
     # Notification dismissals table
     conn.execute("""
         CREATE TABLE IF NOT EXISTS notification_dismissals (

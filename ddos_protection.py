@@ -442,22 +442,28 @@ def recover_link(link_id):
     """Manually recover a DDoS-protected link"""
     # Import here to avoid circular imports
     from admin_panel import track_user_activity
-    
+
     # Check if link belongs to current user
     link = query_db(
         "SELECT * FROM links WHERE id = ? AND user_id = ?",
         [link_id, g.user["id"]], one=True
     )
-    
+
     if not link:
         flash("Link not found", "danger")
         return redirect(url_for("ddos.ddos_protection_dashboard"))
-    
-    # Reset protection level
+
+    # Reset protection level without overriding a manual pause
     execute_db(
         """
-        UPDATE links 
-        SET protection_level = 0, auto_disabled = 0, ddos_detected_at = NULL, state = 'Active'
+        UPDATE links
+        SET protection_level = 0,
+            auto_disabled = 0,
+            ddos_detected_at = NULL,
+            state = CASE
+                WHEN manually_paused = 1 THEN 'Paused'
+                ELSE 'Active'
+            END
         WHERE id = ?
         """,
         [link_id]
@@ -468,11 +474,11 @@ def recover_link(link_id):
         "UPDATE visits SET is_suspicious = 0 WHERE link_id = ?",
         [link_id]
     )
-    
+
     # Log recovery event
     execute_db(
         """
-        INSERT INTO ddos_events 
+        INSERT INTO ddos_events
         (link_id, event_type, severity, detected_at, protection_level)
         VALUES (?, ?, ?, ?, ?)
         """,

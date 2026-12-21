@@ -38,29 +38,36 @@
             {% set inactive_count = status_counts.get('Inactive', 0) %}
             {% set decaying_count = status_counts.get('Decaying', 0) %}
             {% set high_interest_count = status_counts.get('High Interest', 0) %}
+            {% set paused_count = status_counts.get('Paused', 0) %}
 
-            <div class="col-6 col-md-3">
+            <div class="col-6 col-md-2">
               <div class="text-center p-3 bg-success bg-opacity-10 rounded">
                 <div class="h4 fw-bold text-success mb-1">{{ active_count }}</div>
                 <div class="small text-success">Active</div>
               </div>
             </div>
-            <div class="col-6 col-md-3">
+            <div class="col-6 col-md-2">
               <div class="text-center p-3 bg-primary bg-opacity-10 rounded">
                 <div class="h4 fw-bold text-primary mb-1">{{ high_interest_count }}</div>
                 <div class="small text-primary">High Interest</div>
               </div>
             </div>
-            <div class="col-6 col-md-3">
+            <div class="col-6 col-md-2">
               <div class="text-center p-3 bg-warning bg-opacity-10 rounded">
                 <div class="h4 fw-bold text-warning mb-1">{{ decaying_count }}</div>
                 <div class="small text-warning">Decaying</div>
               </div>
             </div>
-            <div class="col-6 col-md-3">
+            <div class="col-6 col-md-2">
               <div class="text-center p-3 bg-danger bg-opacity-10 rounded">
                 <div class="h4 fw-bold text-danger mb-1">{{ inactive_count }}</div>
                 <div class="small text-danger">Inactive</div>
+              </div>
+            </div>
+            <div class="col-6 col-md-2">
+              <div class="text-center p-3 bg-secondary bg-opacity-10 rounded">
+                <div class="h4 fw-bold text-secondary mb-1">{{ paused_count }}</div>
+                <div class="small text-secondary">Paused</div>
               </div>
             </div>
           </div>
@@ -157,11 +164,12 @@
                 <span class="badge bg-secondary">{{ link.behavior_rule | replace('_', ' ') }}</span>
               </td>
               <td>
-                <span class="badge 
+                <span data-link-state class="badge
                   {% if link.state == 'Active' %}bg-success
                   {% elif link.state == 'High Interest' %}bg-primary
                   {% elif link.state == 'Decaying' %}bg-warning
                   {% elif link.state == 'Inactive' %}bg-danger
+                  {% elif link.state == 'Paused' %}bg-secondary
                   {% else %}bg-secondary
                   {% endif %}">
                   {{ link.state }}
@@ -214,12 +222,24 @@
                     target="_blank" rel="noopener noreferrer" title="Open Link">
                     <i class="bi bi-box-arrow-up-right"></i>
                   </a>
-                  <a class="btn btn-outline-info edit-link-btn" data-link-id="{{ link.id }}"
+                  <button type="button" class="btn btn-outline-warning toggle-link-btn"
+                    data-link-id="{{ link.id }}"
+                    title="{{ 'Resume Link' if link.state == 'Paused' else 'Pause Link' }}"
+                    {% if link.auto_disabled %}disabled title="Recover this link from DDoS protection before changing its status"{% endif %}>
+                    <i class="bi {{ 'bi-play-fill' if link.state == 'Paused' else 'bi-pause-fill' }}"></i>
+                  </button>
+                  <button type="button" class="btn btn-outline-info edit-link-btn" data-link-id="{{ link.id }}"
                     data-link-code="{{ link.code }}" data-primary-url="{{ link.primary_url }}"
                     data-returning-url="{{ link.returning_url or '' }}" data-cta-url="{{ link.cta_url or '' }}"
-                    data-behavior-rule="{{ link.behavior_rule }}" title="Edit Link">
+                    data-behavior-rule="{{ link.behavior_rule }}"
+                    data-preview-title="{{ link.preview_title or '' }}"
+                    data-preview-description="{{ link.preview_description or '' }}"
+                    data-preview-image="{{ link.preview_image or '' }}"
+                    data-behavior-rule-id="{{ link.behavior_rule_id or '' }}"
+                    data-security-profile-id="{{ link.security_profile_id or '' }}"
+                    data-expires-at="{{ link.expires_at or '' }}" title="Edit Link">
                     <i class="bi bi-pencil-square"></i>
-                  </a>
+                  </button>
                   <button class="btn btn-outline-danger delete-link-btn" data-link-id="{{ link.id }}"
                     data-link-code="{{ link.code }}" title="Delete Link">
                     <i class="bi bi-trash"></i>
@@ -328,6 +348,38 @@
               <div class="form-text text-warning"><i class="bi bi-exclamation-triangle"></i> Changing this will require
                 users to enter the new password.</div>
             </div>
+          </div>
+
+          <div class="mb-3">
+            <label for="editPreviewTitle" class="form-label fw-bold small">Preview Title</label>
+            <input type="text" class="form-control" id="editPreviewTitle" maxlength="200" placeholder="Link preview title">
+          </div>
+
+          <div class="mb-3">
+            <label for="editPreviewDescription" class="form-label fw-bold small">Preview Description</label>
+            <textarea class="form-control" id="editPreviewDescription" rows="2" maxlength="500" placeholder="Short description shown when sharing the link"></textarea>
+          </div>
+
+          <div class="mb-3">
+            <label for="editPreviewImage" class="form-label fw-bold small">Preview Image URL</label>
+            <input type="url" class="form-control" id="editPreviewImage" placeholder="https://example.com/preview.jpg">
+          </div>
+
+          <div class="mb-3">
+            <label for="editExpiresAt" class="form-label fw-bold small">Expiration Date &amp; Time</label>
+            <input type="datetime-local" class="form-control" id="editExpiresAt">
+            <div class="form-text">Leave blank for no expiration.</div>
+          </div>
+
+          <div class="mb-3">
+            <label for="editBehaviorRuleId" class="form-label fw-bold small">Behavior Rule ID (optional)</label>
+            <input type="number" min="1" step="1" class="form-control" id="editBehaviorRuleId" placeholder="Enter your behavior rule ID">
+          </div>
+
+          <div class="mb-3">
+            <label for="editSecurityProfileId" class="form-label fw-bold small">Security Profile ID (Elite Pro)</label>
+            <input type="number" min="1" step="1" class="form-control" id="editSecurityProfileId" placeholder="Optional security profile ID">
+            <div class="form-text">Only an Elite Pro account can attach a security profile.</div>
           </div>
 
           <div id="progressiveFields" style="display: none;">
