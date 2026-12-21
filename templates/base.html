@@ -246,6 +246,7 @@
     data-analytics-url="{{ url_for('links.analytics_overview') }}"
     data-authenticated="{{ 'true' if g.user else 'false' }}" style="display: none;"></div>
 
+  <script src="{{ url_for('static', filename='js/ui_feedback.js') }}"></script>
   <script src="{{ url_for('static', filename='js/main.js') }}"></script>
 
   <style>
