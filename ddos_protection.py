@@ -277,6 +277,32 @@ class DDoSProtection:
         
         return False, 'normal', 1
     
+    def _notify_ddos_webhook(self, link_id, event_type, protection_level, reason, action):
+        """Dispatch a non-blocking webhook alert for elite_pro link owners."""
+        try:
+            from database import get_user_webhook_delivery_config
+            from webhook_alerts import enqueue_ddos_webhook
+
+            link = query_db("SELECT user_id, code FROM links WHERE id = ?", [link_id], one=True)
+            if not link:
+                return
+            cfg = get_user_webhook_delivery_config(link["user_id"])
+            if not cfg:
+                return
+            enqueue_ddos_webhook(
+                url=cfg["url"],
+                secret=cfg["secret"],
+                event_type=event_type,
+                link_id=link_id,
+                short_code=link["code"],
+                reason=reason,
+                protection_level=protection_level,
+                action=action,
+            )
+        except Exception:
+            # Never allow webhook errors to interrupt DDoS protection
+            pass
+
     def apply_protection(self, link_id, protection_level):
         """Apply protection measures based on severity"""
         
@@ -289,6 +315,13 @@ class DDoSProtection:
             """, [protection_level, datetime.utcnow().isoformat(), link_id])
             
             self._log_ddos_event(link_id, 'link_disabled', 5)
+            self._notify_ddos_webhook(
+                link_id,
+                'ddos.link_auto_disabled',
+                protection_level,
+                'DDoS protection threshold exceeded',
+                'auto_disabled',
+            )
             return 'link_disabled'
             
         elif protection_level >= 4:
@@ -300,6 +333,13 @@ class DDoSProtection:
             """, [protection_level, datetime.utcnow().isoformat(), link_id])
             
             self._log_ddos_event(link_id, 'temporary_disable', 4)
+            self._notify_ddos_webhook(
+                link_id,
+                'ddos.protection_escalated',
+                protection_level,
+                'High request rate triggered temporary disable',
+                'temporary_disabled',
+            )
             return 'temporary_disabled'
             
         elif protection_level >= 3:
@@ -311,6 +351,13 @@ class DDoSProtection:
             """, [protection_level, link_id])
             
             self._log_ddos_event(link_id, 'captcha_required', 3)
+            self._notify_ddos_webhook(
+                link_id,
+                'ddos.protection_escalated',
+                protection_level,
+                'Suspicious activity triggered CAPTCHA protection',
+                'captcha_required',
+            )
             return 'captcha_required'
         
         return 'normal'
