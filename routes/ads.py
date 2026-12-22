@@ -9,11 +9,21 @@ import uuid
 
 from PIL import Image
 from werkzeug.utils import secure_filename
+from werkzeug.exceptions import RequestEntityTooLarge
 from decorators import login_required
 from database import query_db, execute_db
 from config import ALLOWED_EXTENSIONS, MAX_IMAGE_SIZE, MEMBERSHIP_TIERS
 
 ads_bp = Blueprint('ads', __name__)
+
+
+@ads_bp.errorhandler(RequestEntityTooLarge)
+def reject_large_ad_upload(error):
+    """Return an actionable message when Flask rejects a 16 MB upload."""
+    if request.endpoint != "ads.submit_ad":
+        return error
+    flash("Image exceeds the maximum allowed upload size.", "danger")
+    return redirect(url_for("ads.create_ad"))
 
 
 @ads_bp.route("/create-ad")
@@ -229,7 +239,7 @@ def process_and_save_image(file, user_id):
     if file_size == 0:
         raise ValueError("The uploaded image is empty.")
     if file_size > max_bytes:
-        raise ValueError("Image exceeds the maximum allowed upload size (16 MB).")
+        raise ValueError("Image exceeds the maximum allowed upload size.")
 
     expected_formats = {
         "png": "PNG",
