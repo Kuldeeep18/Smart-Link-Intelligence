@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 from collections import defaultdict
 import threading
 import hashlib
+import math
 from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, g
 from functools import wraps
 from database import query_db, execute_db
@@ -12,6 +13,107 @@ from config import DATABASE, MEMBERSHIP_TIERS
 
 # Create Blueprint for DDoS protection routes
 ddos_bp = Blueprint('ddos', __name__, url_prefix='/ddos-protection')
+
+PROFILE_INT_BOUNDS = {
+    'requests_per_ip_per_minute': (1, 100000),
+    'requests_per_ip_per_hour': (1, 1000000),
+    'requests_per_link_per_minute': (1, 1000000),
+    'burst_threshold': (1, 100000),
+    'suspicious_threshold': (1, 100000),
+    'ddos_threshold': (2, 1000000),
+    'health_kill_switch': (1, 100000),
+    'detection_window_minutes': (1, 1440),
+}
+
+RAPID_CLICK_BOUNDS = (0.001, 60.0)
+
+
+def _parse_int_in_range(raw_value, field_name, min_val, max_val):
+    if isinstance(raw_value, bool) or raw_value is None:
+        return None, f"{field_name} must be an integer between {min_val} and {max_val}"
+    text = str(raw_value).strip()
+    if not text:
+        return None, f"{field_name} is required"
+    try:
+        value = int(text)
+    except (ValueError, TypeError):
+        return None, f"{field_name} must be a valid integer"
+    if value < min_val or value > max_val:
+        return None, f"{field_name} must be between {min_val} and {max_val}"
+    return value, None
+
+
+def _parse_float_in_range(raw_value, field_name, min_val, max_val):
+    if isinstance(raw_value, bool) or raw_value is None:
+        return None, f"{field_name} must be a finite number between {min_val} and {max_val}"
+    text = str(raw_value).strip()
+    if not text:
+        return None, f"{field_name} is required"
+    try:
+        value = float(text)
+    except (ValueError, TypeError):
+        return None, f"{field_name} must be a valid number"
+    if not math.isfinite(value) or value < min_val or value > max_val:
+        return None, f"{field_name} must be a finite number between {min_val} and {max_val}"
+    return value, None
+
+
+def _validate_profile_form(form):
+    """Validate security profile form inputs. Returns (values_dict, error_message)."""
+    values = {}
+    for field, (min_val, max_val) in PROFILE_INT_BOUNDS.items():
+        raw = form.get(field)
+        parsed, err = _parse_int_in_range(raw, field.replace('_', ' ').title(), min_val, max_val)
+        if err:
+            return None, err
+        values[field] = parsed
+
+    rapid, err = _parse_float_in_range(
+        form.get('rapid_click_limit'),
+        'Rapid Click Limit',
+        RAPID_CLICK_BOUNDS[0],
+        RAPID_CLICK_BOUNDS[1],
+    )
+    if err:
+        return None, err
+    values['rapid_click_limit'] = rapid
+
+    if values['ddos_threshold'] <= values['suspicious_threshold']:
+        return None, "DDoS threshold must be higher than suspicious threshold"
+
+    return values, None
+
+
+def _sanitize_profile_row(profile, defaults):
+    """Validate stored SQLite profile values and safely fall back to defaults."""
+    sanitized = defaults.copy()
+    for field, (min_val, max_val) in PROFILE_INT_BOUNDS.items():
+        try:
+            raw = profile[field]
+        except (KeyError, IndexError, TypeError):
+            continue
+        parsed, err = _parse_int_in_range(raw, field, min_val, max_val)
+        if not err:
+            sanitized[field] = parsed
+
+    try:
+        raw_rapid = profile['rapid_click_limit']
+        parsed_rapid, err = _parse_float_in_range(
+            raw_rapid,
+            'rapid_click_limit',
+            RAPID_CLICK_BOUNDS[0],
+            RAPID_CLICK_BOUNDS[1],
+        )
+        if not err:
+            sanitized['rapid_click_limit'] = parsed_rapid
+    except (KeyError, IndexError, TypeError):
+        pass
+
+    if sanitized['ddos_threshold'] <= sanitized['suspicious_threshold']:
+        sanitized['suspicious_threshold'] = defaults['suspicious_threshold']
+        sanitized['ddos_threshold'] = defaults['ddos_threshold']
+
+    return sanitized
 
 def ddos_required(f):
     """Decorator to require DDoS protection feature (Elite Pro only)"""
@@ -80,17 +182,7 @@ class DDoSProtection:
                     profile = query_db("SELECT * FROM security_profiles WHERE user_id = ? AND is_default = 1", [link['user_id']], one=True)
             
             if profile:
-                rules.update({
-                    'requests_per_ip_per_minute': profile['requests_per_ip_per_minute'],
-                    'requests_per_ip_per_hour': profile['requests_per_ip_per_hour'],
-                    'requests_per_link_per_minute': profile['requests_per_link_per_minute'],
-                    'burst_threshold': profile['burst_threshold'],
-                    'suspicious_threshold': profile['suspicious_threshold'],
-                    'ddos_threshold': profile['ddos_threshold'],
-                    'rapid_click_limit': profile['rapid_click_limit'],
-                    'health_kill_switch': profile['health_kill_switch'],
-                    'detection_window_minutes': profile['detection_window_minutes'],
-                })
+                rules = _sanitize_profile_row(profile, self.rate_limits)
         except Exception as e:
             print(f"Error fetching DDoS rules: {e}")
             
@@ -99,27 +191,6 @@ class DDoSProtection:
         
     def check_rate_limit(self, ip_address, link_id=None):
         """Check if request should be rate limited"""
-        from flask import request
-        
-        # Check for load testing headers - bypass rate limiting for legitimate tests
-        if request and hasattr(request, 'headers'):
-            user_agent = request.headers.get("User-Agent", "").lower()
-            x_load_test = request.headers.get("X-Load-Test", "").lower()
-            
-            # Allow if explicitly marked as load test
-            if x_load_test == "true":
-                return True, 'load_test_allowed'
-                
-            # Allow common load testing tools
-            load_test_agents = [
-                "jmeter", "apache-httpclient", "loadrunner", "gatling", 
-                "artillery", "k6", "wrk", "siege", "ab/", "curl/",
-                "python-requests", "go-http-client"
-            ]
-            
-            if any(agent in user_agent for agent in load_test_agents):
-                return True, 'load_test_tool_allowed'
-        
         now = datetime.utcnow()
         
         # Get rules for this link
@@ -167,39 +238,23 @@ class DDoSProtection:
     
     def detect_ddos_attack(self, link_id):
         """Detect if link is under DDoS attack"""
-        from flask import request
-        
         # Get rules for this link
         rules = self.get_link_rules(link_id)
-        
-        # Check for load testing - don't trigger DDoS protection for legitimate tests
-        if request and hasattr(request, 'headers'):
-            user_agent = request.headers.get("User-Agent", "").lower()
-            x_load_test = request.headers.get("X-Load-Test", "").lower()
-            
-            # Skip DDoS detection for load tests
-            if x_load_test == "true":
-                return False, 'load_test_bypass', 1
-                
-            # Skip for common load testing tools
-            load_test_agents = [
-                "jmeter", "apache-httpclient", "loadrunner", "gatling", 
-                "artillery", "k6", "wrk", "siege", "ab/", "curl/",
-                "python-requests", "go-http-client"
-            ]
-            
-            if any(agent in user_agent for agent in load_test_agents):
-                return False, 'load_test_tool_bypass', 1
-        
-        # Check recent suspicious activity using CUSTOM WINDOW
-        window = rules.get('detection_window_minutes', 5)
-        recent_suspicious = query_db(f"""
+
+        # Validate detection window as an integer between 1 and 1440 minutes
+        raw_window = rules.get('detection_window_minutes', 5)
+        window, err = _parse_int_in_range(raw_window, 'detection_window_minutes', 1, 1440)
+        if err:
+            window = self.rate_limits['detection_window_minutes']
+
+        # Check recent suspicious activity using parameterized window
+        recent_suspicious = query_db("""
             SELECT COUNT(*) as count
             FROM visits 
             WHERE link_id = ? 
             AND is_suspicious = 1 
-            AND datetime(ts) > datetime('now', '-{window} minutes')
-        """, [link_id], one=True)
+            AND datetime(ts) > datetime('now', '-' || ? || ' minutes')
+        """, [link_id, window], one=True)
         
         # Check request rate
         recent_requests = query_db("""
@@ -492,31 +547,16 @@ def create_security_profile():
     from admin_panel import track_user_activity
     
     profile_name = request.form.get("profile_name", "").strip()
-    
-    # Rate Limits
-    ip_min = int(request.form.get("requests_per_ip_per_minute", 60))
-    ip_hour = int(request.form.get("requests_per_ip_per_hour", 1000))
-    link_min = int(request.form.get("requests_per_link_per_minute", 500))
-    burst = int(request.form.get("burst_threshold", 100))
-    
-    # Thresholds
-    suspicious = int(request.form.get("suspicious_threshold", 10))
-    ddos = int(request.form.get("ddos_threshold", 50))
-    
-    # Behavioral
-    rapid = float(request.form.get("rapid_click_limit", 0.1))
-    kill = int(request.form.get("health_kill_switch", 20))
-    window = int(request.form.get("detection_window_minutes", 5))
-    
+
     if not profile_name:
         flash("Profile name is required", "danger")
         return redirect(url_for("ddos.security_profiles"))
-        
-    # Validation
-    if ddos <= suspicious:
-        flash("DDoS threshold must be higher than suspicious threshold", "danger")
+
+    values, err = _validate_profile_form(request.form)
+    if err:
+        flash(err, "danger")
         return redirect(url_for("ddos.security_profiles"))
-        
+
     # Limit to 5 profiles
     count = query_db("SELECT COUNT(*) as count FROM security_profiles WHERE user_id = ?", [g.user["id"]], one=True)["count"]
     if count >= 6: # 1 default + 5 custom
@@ -531,7 +571,19 @@ def create_security_profile():
          rapid_click_limit, health_kill_switch, detection_window_minutes, is_default)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
         """,
-        [g.user["id"], profile_name, ip_min, ip_hour, link_min, burst, suspicious, ddos, rapid, kill, window]
+        [
+            g.user["id"],
+            profile_name,
+            values["requests_per_ip_per_minute"],
+            values["requests_per_ip_per_hour"],
+            values["requests_per_link_per_minute"],
+            values["burst_threshold"],
+            values["suspicious_threshold"],
+            values["ddos_threshold"],
+            values["rapid_click_limit"],
+            values["health_kill_switch"],
+            values["detection_window_minutes"],
+        ]
     )
     
     track_user_activity(g.user["id"], "create_security_profile", f"Created security profile: {profile_name}")
@@ -553,20 +605,14 @@ def update_security_profile(profile_id):
         return redirect(url_for("ddos.security_profiles"))
         
     profile_name = request.form.get("profile_name", "").strip()
-    
-    # Get values
-    ip_min = int(request.form.get("requests_per_ip_per_minute", 60))
-    ip_hour = int(request.form.get("requests_per_ip_per_hour", 1000))
-    link_min = int(request.form.get("requests_per_link_per_minute", 500))
-    burst = int(request.form.get("burst_threshold", 100))
-    suspicious = int(request.form.get("suspicious_threshold", 10))
-    ddos = int(request.form.get("ddos_threshold", 50))
-    rapid = float(request.form.get("rapid_click_limit", 0.1))
-    kill = int(request.form.get("health_kill_switch", 20))
-    window = int(request.form.get("detection_window_minutes", 5))
-    
+
     if not profile_name:
         flash("Profile name is required", "danger")
+        return redirect(url_for("ddos.security_profiles"))
+
+    values, err = _validate_profile_form(request.form)
+    if err:
+        flash(err, "danger")
         return redirect(url_for("ddos.security_profiles"))
 
     execute_db(
@@ -578,7 +624,19 @@ def update_security_profile(profile_id):
             detection_window_minutes = ?
         WHERE id = ?
         """,
-        [profile_name, ip_min, ip_hour, link_min, burst, suspicious, ddos, rapid, kill, window, profile_id]
+        [
+            profile_name,
+            values["requests_per_ip_per_minute"],
+            values["requests_per_ip_per_hour"],
+            values["requests_per_link_per_minute"],
+            values["burst_threshold"],
+            values["suspicious_threshold"],
+            values["ddos_threshold"],
+            values["rapid_click_limit"],
+            values["health_kill_switch"],
+            values["detection_window_minutes"],
+            profile_id,
+        ]
     )
     
     track_user_activity(g.user["id"], "update_security_profile", f"Updated security profile: {profile_name}")
