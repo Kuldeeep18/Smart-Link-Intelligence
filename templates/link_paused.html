@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+
+{% block title %}Link Paused - Smart Link Intelligence{% endblock %}
+
+{% block content %}
+<div class="container mt-5">
+    <div class="row justify-content-center">
+        <div class="col-md-8 col-lg-6">
+            <div class="card border-secondary shadow-sm">
+                <div class="card-header bg-secondary text-white text-center">
+                    <h1 class="h4 mb-0">
+                        <i class="bi bi-pause-circle me-1" aria-hidden="true"></i>
+                        Link Paused
+                    </h1>
+                </div>
+                <div class="card-body text-center">
+                    <div class="mb-4" aria-hidden="true">
+                        <i class="bi bi-pause-circle text-secondary" style="font-size: 4rem;"></i>
+                    </div>
+                    <h2 class="h5 card-title">This link is currently paused</h2>
+                    <p class="card-text text-muted">
+                        The owner has temporarily paused this link, so it is not redirecting visitors right now.
+                        Please check back later.
+                    </p>
+                    <a href="{{ url_for('main.landing') }}" class="btn btn-outline-secondary rounded-pill px-4 mt-2">
+                        Go to homepage
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

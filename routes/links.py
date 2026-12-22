@@ -347,6 +347,10 @@ def verify_captcha(code):
     if not link:
         abort(404)
 
+    paused_response = _link_paused_response(link)
+    if paused_response is not None:
+        return paused_response
+
     ddos_protection = current_app.extensions.setdefault("ddos", DDoSProtection(DATABASE))
     is_protected, protection_status = ddos_protection.is_link_protected(link["id"])
 
@@ -460,6 +464,28 @@ def _link_owner(link):
         "SELECT membership_tier, is_premium FROM users WHERE id = ?",
         [link["user_id"]], one=True,
     )
+
+
+PAUSED_STATE = "Paused"
+
+
+def _link_is_paused(link):
+    """Return True when the owner has manually paused the link (#61)."""
+    keys = link.keys()
+    if "manually_paused" in keys and link["manually_paused"]:
+        return True
+    return link["state"] == PAUSED_STATE
+
+
+def _link_paused_response(link):
+    """Return the paused notice for a manually paused link, else None.
+
+    Shared by every public entry point (/r, /p, /ads, captcha verification) so a
+    paused link never redirects, shows ads, or logs a visit.
+    """
+    if _link_is_paused(link):
+        return render_template("link_paused.html"), 403
+    return None
 
 
 def _link_expiry_response(link):
@@ -594,6 +620,11 @@ def redirect_link(code):
     if not link:
         abort(404)
 
+    # Manually paused links show a notice instead of redirecting (#61)
+    paused_response = _link_paused_response(link)
+    if paused_response is not None:
+        return paused_response
+
     # Check Expiration / click cap (applies to password-protected links too)
     expiry_response = _link_expiry_response(link)
     if expiry_response is not None:
@@ -726,7 +757,11 @@ def redirect_link(code):
     else:
         print(f"DEBUG: Real User? UA='{user_agent}' -> LOGGING visit.")
 
-    if not is_bot:
+    if not is_bot and _link_is_paused(link):
+        # Defensive: a paused link is blocked before this point, but never let
+        # state evaluation rewrite a manual pause.
+        new_state = link["state"]
+    elif not is_bot:
         execute_db(
             """
             INSERT INTO visits
@@ -855,7 +890,12 @@ def show_ads(code):
     if not link:
         flash("Link not found", "danger")
         return redirect(url_for("main.index"))
-    
+
+    # A paused link must not continue through the ads interstitial (#61)
+    paused_response = _link_paused_response(link)
+    if paused_response is not None:
+        return paused_response
+
     # Get active ads
     ads_data = query_db(
         """
@@ -931,6 +971,11 @@ def password_protected(code):
         password_hash = get_link_password_hash(link)
         if not password_hash:
             return redirect(url_for("links.redirect_link", code=code))
+
+        # Manually paused links show a notice instead of the password form (#61)
+        paused_response = _link_paused_response(link)
+        if paused_response is not None:
+            return paused_response
 
         # Enforce expiration / click cap before showing the password form or
         # accepting a password (password-protected links must expire too).
@@ -1127,6 +1172,143 @@ def delete_link(link_id):
     except Exception as e:
         return jsonify({"success": False, "message": f"Error deleting link: {str(e)}"}), 500
 
+
+def _parse_optional_id(value, field_label):
+    """Parse an optional positive integer id from JSON.
+
+    Returns (id_or_None, error_message). Empty string / None means "clear".
+    """
+    if value is None:
+        return None, None
+    if isinstance(value, bool):
+        return None, f"Invalid {field_label}"
+    if isinstance(value, int):
+        parsed = value
+    elif isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return None, None
+        if not (stripped.isascii() and stripped.isdigit()):
+            return None, f"Invalid {field_label}"
+        parsed = int(stripped)
+    else:
+        return None, f"Invalid {field_label}"
+    if parsed < 1 or parsed > (1 << 63) - 1:
+        return None, f"Invalid {field_label}"
+    return parsed, None
+
+
+def _parse_expires_at(value):
+    """Parse an optional expiry timestamp from JSON.
+
+    Accepts ISO 8601 strings ("YYYY-MM-DDTHH:MM" from datetime-local inputs,
+    with optional seconds and a "Z"/offset suffix), also separated by a space.
+    Aware values are converted to naive UTC to match how expires_at is stored
+    and compared (utcnow()). Returns (iso_or_None, error).
+    """
+    if value is None:
+        return None, None
+    if not isinstance(value, str):
+        return None, "Expiration must be a date/time string"
+    raw = value.strip()
+    if not raw:
+        return None, None
+    if len(raw) > 40:
+        return None, "Invalid expiration date/time"
+    candidate = raw.replace(" ", "T", 1)
+    if candidate.endswith(("Z", "z")):
+        candidate = candidate[:-1] + "+00:00"
+    try:
+        parsed = datetime.fromisoformat(candidate)
+    except ValueError:
+        return None, "Invalid expiration date/time"
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    return parsed.isoformat(), None
+
+
+def _clean_preview_text(value, limit, label):
+    if value is None:
+        return None, None
+    if not isinstance(value, str):
+        return None, f"{label} must be text"
+    cleaned = value.strip()
+    if len(cleaned) > limit:
+        return None, f"{label} must be at most {limit} characters"
+    return cleaned or None, None
+
+
+def _clean_preview_image(value):
+    """Validate a preview image reference: an http(s) URL or a stored upload name."""
+    if value is None:
+        return None, None
+    if not isinstance(value, str):
+        return None, "Preview image must be text"
+    cleaned = value.strip()
+    if not cleaned:
+        return None, None
+    if len(cleaned) > 2048:
+        return None, "Preview image URL is too long"
+    lowered = cleaned.lower()
+    if "://" in cleaned or lowered.startswith(("http:", "https:", "javascript:", "data:")):
+        parsed = urlparse(cleaned)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            return None, "Preview image URL must be an http:// or https:// URL"
+        return cleaned, None
+    # Stored upload filename (set when the link was created with an upload)
+    if cleaned != secure_filename(cleaned):
+        return None, "Preview image URL must be an http:// or https:// URL"
+    return cleaned, None
+
+
+# Link pause / resume route (#61)
+@links_bp.route("/toggle-link/<int:link_id>", methods=["POST"])
+@login_required
+def toggle_link(link_id):
+    """Pause an active link, or resume a manually paused link (owner only)."""
+    from admin_panel import track_user_activity
+
+    link = query_db(
+        "SELECT * FROM links WHERE id = ? AND user_id = ?",
+        [link_id, g.user["id"]], one=True,
+    )
+    if not link:
+        return jsonify({"success": False, "message": "Link not found"}), 404
+
+    if _link_is_paused(link):
+        if link["auto_disabled"]:
+            return jsonify({
+                "success": False,
+                "message": (
+                    "This link was auto-disabled by DDoS protection. "
+                    "Recover it from the DDoS dashboard before resuming."
+                ),
+                "state": PAUSED_STATE,
+            }), 409
+        # Restore the activity-based state the link would have otherwise.
+        restored = evaluate_state(link_id, utcnow())
+        execute_db(
+            "UPDATE links SET manually_paused = 0, state = ? WHERE id = ? AND user_id = ?",
+            [restored, link_id, g.user["id"]],
+        )
+        track_user_activity(g.user["id"], "resume_link", f"Resumed link: {link['code']}")
+        return jsonify({
+            "success": True, "paused": False, "state": restored,
+            "message": f"Link '{link['code']}' has been resumed",
+        })
+
+    new_state = PAUSED_STATE if not link["auto_disabled"] else link["state"]
+    execute_db(
+        "UPDATE links SET manually_paused = 1, state = ? WHERE id = ? AND user_id = ?",
+        [new_state, link_id, g.user["id"]],
+    )
+    track_user_activity(g.user["id"], "pause_link", f"Paused link: {link['code']}")
+    return jsonify({
+        "success": True, "paused": True, "state": new_state,
+        "message": f"Link '{link['code']}' has been paused",
+    })
+
+
 # Link Update Route
 @links_bp.route("/update-link", methods=["POST"])
 @login_required
@@ -1218,6 +1400,68 @@ def update_link():
         if max_clicks_present:
             update_fields.append("max_clicks = ?")
             update_values.append(max_clicks)
+
+        # Optional editable settings (#61): preview metadata, assigned behavior
+        # rule / security profile, and expiration. Only keys present in the
+        # payload are changed, so existing clients keep their current behavior.
+        for key, limit, label, column in (
+            ("preview_title", 200, "Preview title", "preview_title"),
+            ("preview_description", 500, "Preview description", "preview_description"),
+        ):
+            if key in data:
+                cleaned, error = _clean_preview_text(data.get(key), limit, label)
+                if error:
+                    return jsonify({"success": False, "message": error}), 400
+                update_fields.append(f"{column} = ?")
+                update_values.append(cleaned)
+
+        if "preview_image" in data or "preview_image_url" in data:
+            raw_image = data.get("preview_image") if "preview_image" in data else data.get("preview_image_url")
+            cleaned, error = _clean_preview_image(raw_image)
+            if error:
+                return jsonify({"success": False, "message": error}), 400
+            update_fields.append("preview_image = ?")
+            update_values.append(cleaned)
+
+        if "behavior_rule_id" in data:
+            rule_id, error = _parse_optional_id(data.get("behavior_rule_id"), "behavior rule")
+            if error:
+                return jsonify({"success": False, "message": error}), 400
+            if rule_id is not None:
+                owned = query_db(
+                    "SELECT id FROM behavior_rules WHERE id = ? AND user_id = ?",
+                    [rule_id, g.user["id"]], one=True,
+                )
+                if not owned:
+                    return jsonify({"success": False, "message": "Behavior rule not found"}), 400
+            update_fields.append("behavior_rule_id = ?")
+            update_values.append(rule_id)
+
+        if "security_profile_id" in data:
+            profile_id, error = _parse_optional_id(data.get("security_profile_id"), "security profile")
+            if error:
+                return jsonify({"success": False, "message": error}), 400
+            if profile_id is not None:
+                if user_tier != "elite_pro":
+                    return jsonify({
+                        "success": False,
+                        "message": "Security profiles are an Elite Pro feature.",
+                    }), 403
+                owned = query_db(
+                    "SELECT id FROM security_profiles WHERE id = ? AND user_id = ?",
+                    [profile_id, g.user["id"]], one=True,
+                )
+                if not owned:
+                    return jsonify({"success": False, "message": "Security profile not found"}), 400
+            update_fields.append("security_profile_id = ?")
+            update_values.append(profile_id)
+
+        if "expires_at" in data:
+            expires_at, error = _parse_expires_at(data.get("expires_at"))
+            if error:
+                return jsonify({"success": False, "message": error}), 400
+            update_fields.append("expires_at = ?")
+            update_values.append(expires_at)
 
         update_values.append(link_id)
         
@@ -1665,7 +1909,7 @@ def analytics_overview():
     if per_page not in (10, 25, 50, 100):
         per_page = 25
     page = max(1, request.args.get("page", 1, type=int))
-    states = ("Active", "High Interest", "Decaying", "Inactive")
+    states = ("Active", "High Interest", "Decaying", "Inactive", PAUSED_STATE)
     rules = ("standard", "progression", "password_protected")
     clauses = ["user_id = ?"]
     params = [user_id]
@@ -1673,8 +1917,11 @@ def analytics_overview():
         pattern = "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
         clauses.append("(LOWER(code) LIKE LOWER(?) ESCAPE '!' OR LOWER(primary_url) LIKE LOWER(?) ESCAPE '!')")
         params.extend([pattern, pattern])
-    if state:
-        clauses.append("state = ?")
+    if state == PAUSED_STATE:
+        clauses.append("(manually_paused = 1 OR state = ?)")
+        params.append(state)
+    elif state:
+        clauses.append("state = ? AND COALESCE(manually_paused, 0) = 0")
         params.append(state)
     if behavior_rule:
         clauses.append("behavior_rule = ?")
@@ -1688,7 +1935,11 @@ def analytics_overview():
     offset = (page - 1) * per_page
     links = query_db(
         """SELECT id, code, primary_url, returning_url, cta_url,
-                  behavior_rule, state, created_at FROM links WHERE """
+                  behavior_rule, state, created_at, preview_title,
+                  preview_description, preview_image, behavior_rule_id,
+                  expires_at, auto_disabled,
+                  COALESCE(manually_paused, 0) AS manually_paused
+           FROM links WHERE """
         + where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
         params + [per_page, offset],
     )

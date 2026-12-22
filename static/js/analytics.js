@@ -130,6 +130,18 @@ document.addEventListener('DOMContentLoaded', function () {
             const ctaUrl = editBtn.dataset.ctaUrl;
             const behaviorRule = editBtn.dataset.behaviorRule;
 
+            // Fill extended edit fields (#61)
+            const setValue = (id, value) => {
+                const el = document.getElementById(id);
+                if (el) el.value = value || '';
+            };
+            setValue('editPreviewTitle', editBtn.dataset.previewTitle);
+            setValue('editPreviewDescription', editBtn.dataset.previewDescription);
+            setValue('editPreviewImage', editBtn.dataset.previewImage);
+            setValue('editBehaviorRuleId', editBtn.dataset.behaviorRuleId);
+            setValue('editSecurityProfileId', '');
+            setValue('editExpiresAt', toDateTimeLocalValue(editBtn.dataset.expiresAt));
+
             // Fill modal
             document.getElementById('editLinkId').value = linkId;
             document.getElementById('modalLinkCode').textContent = linkCode;
@@ -209,20 +221,39 @@ document.addEventListener('DOMContentLoaded', function () {
             saveBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Saving...';
             saveBtn.disabled = true;
 
+            const payload = {
+                id: linkId,
+                primary_url: primaryUrl,
+                returning_url: returningUrl,
+                cta_url: ctaUrl,
+                behavior_rule: behaviorRule,
+                password: password
+            };
+
+            // Extended editable settings (#61)
+            const previewTitle = document.getElementById('editPreviewTitle');
+            const previewDescription = document.getElementById('editPreviewDescription');
+            const previewImage = document.getElementById('editPreviewImage');
+            const behaviorRuleId = document.getElementById('editBehaviorRuleId');
+            const securityProfileId = document.getElementById('editSecurityProfileId');
+            const expiresAt = document.getElementById('editExpiresAt');
+            if (previewTitle) payload.preview_title = previewTitle.value;
+            if (previewDescription) payload.preview_description = previewDescription.value;
+            if (previewImage) payload.preview_image = previewImage.value.trim();
+            if (behaviorRuleId) payload.behavior_rule_id = behaviorRuleId.value;
+            // Empty security profile selection means "keep current".
+            if (securityProfileId && securityProfileId.value) {
+                payload.security_profile_id = securityProfileId.value === 'none' ? '' : securityProfileId.value;
+            }
+            if (expiresAt) payload.expires_at = expiresAt.value;
+
             // Send update request
             fetch('/update-link', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                 },
-                body: JSON.stringify({
-                    id: linkId,
-                    primary_url: primaryUrl,
-                    returning_url: returningUrl,
-                    cta_url: ctaUrl,
-                    behavior_rule: behaviorRule,
-                    password: password
-                })
+                body: JSON.stringify(payload)
             })
                 .then(response => response.json())
                 .then(data => {
@@ -244,4 +275,47 @@ document.addEventListener('DOMContentLoaded', function () {
                 });
         });
     }
+});
+
+// Convert a stored ISO expiry (naive UTC) into a datetime-local input value.
+function toDateTimeLocalValue(iso) {
+    if (!iso) return '';
+    const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(iso);
+    if (!match) return '';
+    return match[1] + 'T' + match[2];
+}
+
+// Pause / resume buttons (#61)
+document.addEventListener('click', function (e) {
+    const btn = e.target.closest('.toggle-pause-btn');
+    if (!btn) return;
+    e.preventDefault();
+
+    const linkId = btn.dataset.linkId;
+    const wasPaused = btn.dataset.paused === '1';
+    const originalHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span>';
+
+    fetch('/toggle-link/' + encodeURIComponent(linkId), {
+        method: 'POST',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+    })
+        .then(response => response.json().then(data => ({ ok: response.ok, data })))
+        .then(({ data }) => {
+            if (data.success) {
+                showAlert('success', data.message);
+                setTimeout(() => location.reload(), 800);
+            } else {
+                showAlert('danger', data.message || (wasPaused ? 'Could not resume link' : 'Could not pause link'));
+                btn.innerHTML = originalHtml;
+                btn.disabled = false;
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            showAlert('danger', 'An error occurred while updating the link status');
+            btn.innerHTML = originalHtml;
+            btn.disabled = false;
+        });
 });

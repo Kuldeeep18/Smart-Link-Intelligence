@@ -162,9 +162,10 @@
                   {% elif link.state == 'High Interest' %}bg-primary
                   {% elif link.state == 'Decaying' %}bg-warning
                   {% elif link.state == 'Inactive' %}bg-danger
+                  {% elif link.state == 'Paused' %}bg-secondary
                   {% else %}bg-secondary
                   {% endif %}">
-                  {{ link.state }}
+                  {% if link.manually_paused %}<i class="bi bi-pause-fill" aria-hidden="true"></i>Paused{% else %}{{ link.state }}{% endif %}
                 </span>
               </td>
               <td>
@@ -214,10 +215,26 @@
                     target="_blank" rel="noopener noreferrer" title="Open Link">
                     <i class="bi bi-box-arrow-up-right"></i>
                   </a>
+                  {% set is_paused = link.manually_paused or link.state == 'Paused' %}
+                  {% if is_paused or link.state != 'Inactive' %}
+                  <button type="button" class="btn {{ 'btn-outline-success' if is_paused else 'btn-outline-warning' }} toggle-pause-btn"
+                    data-link-id="{{ link.id }}" data-link-code="{{ link.code }}"
+                    data-paused="{{ '1' if is_paused else '0' }}"
+                    title="{{ 'Resume Link' if is_paused else 'Pause Link' }}"
+                    aria-label="{{ 'Resume' if is_paused else 'Pause' }} link {{ link.code }}"
+                    aria-pressed="{{ 'true' if is_paused else 'false' }}">
+                    <i class="bi {{ 'bi-play-fill' if is_paused else 'bi-pause-fill' }}" aria-hidden="true"></i>
+                  </button>
+                  {% endif %}
                   <a class="btn btn-outline-info edit-link-btn" data-link-id="{{ link.id }}"
                     data-link-code="{{ link.code }}" data-primary-url="{{ link.primary_url }}"
                     data-returning-url="{{ link.returning_url or '' }}" data-cta-url="{{ link.cta_url or '' }}"
-                    data-behavior-rule="{{ link.behavior_rule }}" title="Edit Link">
+                    data-behavior-rule="{{ link.behavior_rule }}"
+                    data-preview-title="{{ link.preview_title or '' }}"
+                    data-preview-description="{{ link.preview_description or '' }}"
+                    data-preview-image="{{ link.preview_image or '' }}"
+                    data-behavior-rule-id="{{ link.behavior_rule_id or '' }}"
+                    data-expires-at="{{ link.expires_at or '' }}" title="Edit Link">
                     <i class="bi bi-pencil-square"></i>
                   </a>
                   <button class="btn btn-outline-danger delete-link-btn" data-link-id="{{ link.id }}"
@@ -350,6 +367,58 @@
               <div class="form-text">Destination for high-interest visitors.</div>
             </div>
           </div>
+          <hr>
+          <fieldset>
+            <legend class="fw-bold small mb-3">Social Preview</legend>
+            <div class="mb-3">
+              <label for="editPreviewTitle" class="form-label fw-bold small">Preview Title</label>
+              <input type="text" class="form-control" id="editPreviewTitle" maxlength="200"
+                placeholder="Title shown when the link is shared">
+            </div>
+            <div class="mb-3">
+              <label for="editPreviewDescription" class="form-label fw-bold small">Preview Description</label>
+              <textarea class="form-control" id="editPreviewDescription" rows="2" maxlength="500"
+                placeholder="Short description shown when the link is shared"></textarea>
+            </div>
+            <div class="mb-3">
+              <label for="editPreviewImage" class="form-label fw-bold small">Preview Image URL</label>
+              <input type="text" class="form-control" id="editPreviewImage" maxlength="2048"
+                placeholder="https://example.com/preview.png" inputmode="url">
+              <div class="form-text">Use an http:// or https:// image URL. Leave blank to remove.</div>
+            </div>
+          </fieldset>
+
+          <div class="mb-3">
+            <label for="editBehaviorRuleId" class="form-label fw-bold small">Behavior Thresholds</label>
+            <select class="form-select" id="editBehaviorRuleId">
+              <option value="">Use Default Thresholds</option>
+              {% for rule in behavior_rules %}
+              <option value="{{ rule.id }}">{{ rule.rule_name }}{% if rule.is_default %} (Default){% endif %}</option>
+              {% endfor %}
+            </select>
+          </div>
+
+          {% set edit_user_tier = g.user.membership_tier if g.user and g.user.membership_tier else 'free' %}
+          {% if edit_user_tier == 'elite_pro' %}
+          <div class="mb-3">
+            <label for="editSecurityProfileId" class="form-label fw-bold small">Security Profile</label>
+            <select class="form-select" id="editSecurityProfileId">
+              <option value="">Keep current / Default Protection</option>
+              <option value="none">Default Protection</option>
+              {% for profile in security_profiles %}
+              <option value="{{ profile.id }}">{{ profile.profile_name }}{% if profile.is_default %} (Default){% endif %}</option>
+              {% endfor %}
+            </select>
+            <div class="form-text">Leave unchanged to keep the currently assigned profile.</div>
+          </div>
+          {% endif %}
+
+          <div class="mb-3">
+            <label for="editExpiresAt" class="form-label fw-bold small">Expiration (UTC)</label>
+            <input type="datetime-local" class="form-control" id="editExpiresAt">
+            <div class="form-text">Leave blank to remove the expiration date.</div>
+          </div>
+
         </form>
       </div>
       <div class="modal-footer bg-light border-0">

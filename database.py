@@ -210,6 +210,10 @@ def ensure_db():
     ensure_column("links", "preview_title", "preview_title TEXT")
     ensure_column("links", "preview_description", "preview_description TEXT")
 
+    # Manual pause flag (#61). Kept separately from "state" because visit-driven
+    # state evaluation and DDoS recovery rewrite "state".
+    ensure_column("links", "manually_paused", "manually_paused INTEGER DEFAULT 0")
+
     # Ensure behavior_rules columns
     ensure_column("behavior_rules", "requests_per_ip_per_minute", "requests_per_ip_per_minute INTEGER DEFAULT 60")
     ensure_column("behavior_rules", "requests_per_ip_per_hour", "requests_per_ip_per_hour INTEGER DEFAULT 1000")
