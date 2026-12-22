@@ -69,7 +69,11 @@ def submit_ad():
     description = data.get("description")
     cta_text = data.get("cta_text")
     cta_url = data.get("cta_url")
-    grid_position = int(data.get("grid_position", "1"))
+    try:
+        grid_position = int(data.get("grid_position", "1"))
+    except (TypeError, ValueError):
+        flash("Invalid grid position selected", "danger")
+        return redirect(url_for("ads.create_ad"))
     
     if not all([title, description, cta_text, cta_url]):
         flash("Title, description, CTA text, and URL are required", "danger")
