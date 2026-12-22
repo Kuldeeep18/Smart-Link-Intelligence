@@ -18,9 +18,51 @@
                         <i class="bi bi-shield-x text-warning" style="font-size: 4rem;"></i>
                     </div>
 
-                    <h5 class="card-title">Access Temporarily Restricted</h5>
+                    <h5 class="card-title">{{ message if captcha_required else "Access Temporarily Restricted" }}</h5>
                     <p class="card-text text-muted">{{ description }}</p>
 
+                    {% if captcha_required %}
+                    {% if captcha_error %}
+                    <div class="alert alert-danger mt-3" role="alert">
+                        <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                        {{ captcha_error }}
+                    </div>
+                    {% endif %}
+
+                    {% if captcha_cooldown and captcha_cooldown > 0 %}
+                    <div class="alert alert-warning mt-3" role="alert">
+                        <i class="bi bi-hourglass-split me-1"></i>
+                        Too many failed attempts. Please wait approximately {{ captcha_cooldown }} seconds before trying again.
+                    </div>
+                    {% else %}
+                    <form method="POST" action="{{ url_for('links.verify_captcha', code=link_code) }}" class="mt-4 text-start" novalidate>
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <div class="p-3 bg-light border rounded-3 mb-3 text-center">
+                            <div class="small text-muted mb-1">Security Check</div>
+                            <div class="fs-4 fw-bold text-dark" aria-live="polite">{{ captcha_question }}</div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="captchaAnswer" class="form-label fw-semibold">Your Answer</label>
+                            <input type="text"
+                                   inputmode="numeric"
+                                   autocomplete="off"
+                                   class="form-control form-control-lg"
+                                   id="captchaAnswer"
+                                   name="captcha_answer"
+                                   placeholder="Enter the result"
+                                   required>
+                        </div>
+                        <div class="d-flex gap-2 justify-content-center flex-wrap">
+                            <button type="submit" class="btn btn-primary">
+                                <i class="bi bi-shield-check me-1"></i> Verify &amp; Continue
+                            </button>
+                            <a href="{{ url_for('links.redirect_link', code=link_code, refresh_captcha=1) }}" class="btn btn-outline-secondary">
+                                <i class="bi bi-arrow-clockwise me-1"></i> New Question
+                            </a>
+                        </div>
+                    </form>
+                    {% endif %}
+                    {% else %}
                     <div class="alert alert-info mt-4">
                         <i class="bi bi-info-circle"></i>
                         <strong>What happened?</strong><br>
@@ -46,6 +88,7 @@
                             <i class="bi bi-arrow-clockwise"></i> Try Again
                         </button>
                     </div>
+                    {% endif %}
                 </div>
                 <div class="card-footer text-muted text-center">
                     <small>
