@@ -3,7 +3,7 @@ Smart Link Intelligence - User Management Routes
 User settings, notifications, upgrade, and account management
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from flask import Blueprint, render_template, request, redirect, url_for, flash, g
 from werkzeug.security import check_password_hash, generate_password_hash
 from decorators import login_required
@@ -220,32 +220,46 @@ def upgrade():
 @user_bp.route("/upgrade/process", methods=["POST"])
 @login_required
 def process_upgrade():
-    """Process upgrade (demo implementation)"""
-    # Import here to avoid circular imports
+    """Process subscription upgrade (demo implementation)."""
     from admin_panel import track_user_activity
-    
-    # In a real app, you'd integrate with a payment processor like Stripe
-    # For demo purposes, we'll just upgrade the user
+
     target_tier = request.form.get("plan", "elite")
-    
-    # Validate tier
-    if target_tier not in ["elite", "elite_pro"]:
-        target_tier = "elite"
-        
-    # Set premium expiry (Demo: 30 days)
-    expires_at = (datetime.utcnow() + timedelta(days=30)).isoformat()
-    
+
+    # Reject invalid subscription plans.
+    if target_tier not in ("elite", "elite_pro"):
+        flash("Invalid subscription plan selected. Please try again.", "error")
+        return redirect(url_for("user.upgrade"))
+
+    # Set timezone-aware UTC expiry (30 days).
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(days=30)
+    ).isoformat()
+
     execute_db(
-        "UPDATE users SET is_premium = 1, membership_tier = ?, premium_expires_at = ? WHERE id = ?",
+        """
+        UPDATE users
+        SET is_premium = 1,
+            membership_tier = ?,
+            premium_expires_at = ?
+        WHERE id = ?
+        """,
         [target_tier, expires_at, g.user["id"]]
     )
-    
-    track_user_activity(g.user["id"], "upgrade", f"Upgraded account to {target_tier}")
+
+    track_user_activity(
+        g.user["id"],
+        "upgrade",
+        f"Upgraded account to {target_tier}"
+    )
+
     tier_name = MEMBERSHIP_TIERS[target_tier]["name"]
-    flash(f"🎉 Upgraded to {tier_name}! Enjoy your new features.", "success")
+
+    flash(
+        f"🎉 Upgraded to {tier_name}! Enjoy your new features.",
+        "success"
+    )
+
     return redirect(url_for("main.index"))
-
-
 @user_bp.route("/behavior-rules")
 @login_required
 def behavior_rules():
