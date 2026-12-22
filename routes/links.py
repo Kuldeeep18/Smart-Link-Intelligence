@@ -454,23 +454,20 @@ def verify_captcha(code):
     ), 400
 
 
-@links_bp.route("/r/<code>")
-def redirect_link(code):
-    """Redirect to target URL based on link behavior"""
-    # Import here to avoid circular imports
-    from admin_panel import track_ad_impression
-    from ddos_protection import DDoSProtection
-    
-    link = query_db("SELECT * FROM links WHERE code = ?", [code], one=True)
-    if not link:
-        abort(404)
+def _link_owner(link):
+    """Return the owner row (tier / premium flags) for a link."""
+    return query_db(
+        "SELECT membership_tier, is_premium FROM users WHERE id = ?",
+        [link["user_id"]], one=True,
+    )
 
-    # Check if link is password protected - ALWAYS require password
-    password_hash = get_link_password_hash(link)
-    if password_hash:
-        # Always redirect to password page for password-protected links
-        return redirect(url_for("links.password_protected", code=code))
 
+def _link_expiry_response(link):
+    """Return a redirect response if the link has expired or hit its click cap, else None.
+
+    Shared by redirect_link() and password_protected() so password-protected links
+    expire exactly like regular links.
+    """
     # Check Expiration
     if link["expires_at"]:
         try:
@@ -492,76 +489,132 @@ def redirect_link(code):
             flash("This link has reached its click limit and has expired.", "warning")
             return redirect(url_for("main.landing"))
 
-    # DDoS Protection Check
-    link_owner = query_db("SELECT membership_tier, is_premium FROM users WHERE id = ?", [link["user_id"]], one=True)
-    tier_name = link_owner["membership_tier"] if link_owner and link_owner["membership_tier"] else "free"
-    
-    tier_config = MEMBERSHIP_TIERS.get(tier_name, MEMBERSHIP_TIERS["free"])
-    has_ddos_protection = tier_config["ddos_protection"]
+    return None
 
+
+def _ddos_protection_response(link, code, link_owner):
+    """Run the owner's DDoS detection, protection status and per-IP rate limit checks.
+
+    Returns a blocked/CAPTCHA response when the visitor must not proceed, else None.
+    Shared by redirect_link() and password_protected() so password-protected links
+    cannot bypass DDoS protection or rate limiting.
+    """
+    from ddos_protection import DDoSProtection
+
+    tier_name = link_owner["membership_tier"] if link_owner and link_owner["membership_tier"] else "free"
+    tier_config = MEMBERSHIP_TIERS.get(tier_name, MEMBERSHIP_TIERS["free"])
+    if not tier_config["ddos_protection"]:
+        return None
+
+    ip_address = get_client_ip()
+    ddos_protection = current_app.extensions.setdefault("ddos", DDoSProtection(DATABASE))
+
+    # DDoS Detection - Run this BEFORE blocking to allow escalation to Level 5
+    is_ddos, ddos_reason, new_protection_level = ddos_protection.detect_ddos_attack(link["id"])
+    if is_ddos:
+        current_level = link['protection_level']
+        # Only apply if new level is higher than current
+        if new_protection_level > current_level:
+            protection_action = ddos_protection.apply_protection(link["id"], new_protection_level)
+
+            if protection_action in ['link_disabled', 'temporary_disabled']:
+                flash("This link has been automatically protected due to suspicious activity.", "warning")
+                return render_template("ddos_blocked.html",
+                                    message="Link Protected",
+                                    description="This link has been automatically protected due to detected attacks.")
+
+    # Check if link is under protection
+    is_protected, protection_status = ddos_protection.is_link_protected(link["id"])
+    if is_protected:
+        if protection_status == 'disabled':
+            flash("This link has been temporarily disabled due to suspicious activity.", "warning")
+            return render_template("ddos_blocked.html",
+                                message="Link Disabled",
+                                description="This link has been automatically disabled due to detected DDoS attacks.")
+        elif protection_status == 'temporary_disabled':
+            flash("This link is temporarily unavailable due to high traffic.", "warning")
+            return render_template("ddos_blocked.html",
+                                message="Temporarily Unavailable",
+                                description="This link is temporarily disabled due to unusual traffic patterns. Please try again later.")
+        elif protection_status == 'captcha_required':
+            if not _is_captcha_verified(link["id"]):
+                force_refresh = request.args.get("refresh_captcha") == "1"
+                question, cooldown_remaining = _generate_captcha_challenge(
+                    link["id"], force_refresh=force_refresh
+                )
+                return render_template(
+                    "ddos_blocked.html",
+                    message="Verification Required",
+                    description="Please solve the security check below to access this link.",
+                    captcha_required=True,
+                    captcha_question=question,
+                    captcha_cooldown=cooldown_remaining,
+                    captcha_error=None,
+                    link_code=code,
+                )
+
+    # Rate limiting check (Runs if link is not globally blocked)
+    rate_allowed, rate_status = ddos_protection.check_rate_limit(ip_address, link["id"])
+    if not rate_allowed:
+        if rate_status == 'rate_limited':
+            flash("Too many requests. Please slow down.", "warning")
+            return render_template("ddos_blocked.html",
+                                message="Rate Limited",
+                                description="You're making requests too quickly. Please wait a moment and try again.")
+        elif rate_status == 'burst_attack':
+            flash("Suspicious activity detected.", "danger")
+            return render_template("ddos_blocked.html",
+                                message="Blocked",
+                                description="Suspicious activity detected from your connection.")
+
+    return None
+
+
+def _get_link_behavior_rule(link):
+    """Return the link's own behavior rule, falling back to the owner's default rule."""
+    behavior_rule = None
+    if link["behavior_rule_id"]:
+        behavior_rule = query_db("SELECT * FROM behavior_rules WHERE id = ?", [link["behavior_rule_id"]], one=True)
+
+    if not behavior_rule:
+        # Fallback to user's default behavioral rule
+        behavior_rule = query_db("SELECT * FROM behavior_rules WHERE user_id = ? AND is_default = 1", [link["user_id"]], one=True)
+
+    return behavior_rule
+
+
+@links_bp.route("/r/<code>")
+def redirect_link(code):
+    """Redirect to target URL based on link behavior"""
+    # Import here to avoid circular imports
+    from admin_panel import track_ad_impression
+    from ddos_protection import DDoSProtection
+    
+    link = query_db("SELECT * FROM links WHERE code = ?", [code], one=True)
+    if not link:
+        abort(404)
+
+    # Check Expiration / click cap (applies to password-protected links too)
+    expiry_response = _link_expiry_response(link)
+    if expiry_response is not None:
+        return expiry_response
+
+    link_owner = _link_owner(link)
+
+    # Check if link is password protected - ALWAYS require password.
+    # The DDoS / rate-limit checks run on the password page itself
+    # (password_protected), so each visit is counted exactly once.
+    password_hash = get_link_password_hash(link)
+    if password_hash:
+        return redirect(url_for("links.password_protected", code=code))
+
+    # DDoS Protection Check
     ip_address = get_client_ip()
     ip_hash = hash_value(ip_address)
 
-    if has_ddos_protection:
-        ddos_protection = current_app.extensions.setdefault("ddos", DDoSProtection(DATABASE))
-        
-        # DDoS Detection - Run this BEFORE blocking to allow escalation to Level 5
-        is_ddos, ddos_reason, new_protection_level = ddos_protection.detect_ddos_attack(link["id"])
-        if is_ddos:
-            current_level = link['protection_level']
-            # Only apply if new level is higher than current
-            if new_protection_level > current_level:
-                protection_action = ddos_protection.apply_protection(link["id"], new_protection_level)
-                
-                if protection_action in ['link_disabled', 'temporary_disabled']:
-                    flash("This link has been automatically protected due to suspicious activity.", "warning")
-                    return render_template("ddos_blocked.html", 
-                                        message="Link Protected", 
-                                        description="This link has been automatically protected due to detected attacks.")
-
-        # Check if link is under protection
-        is_protected, protection_status = ddos_protection.is_link_protected(link["id"])
-        if is_protected:
-            if protection_status == 'disabled':
-                flash("This link has been temporarily disabled due to suspicious activity.", "warning")
-                return render_template("ddos_blocked.html", 
-                                    message="Link Disabled", 
-                                    description="This link has been automatically disabled due to detected DDoS attacks.")
-            elif protection_status == 'temporary_disabled':
-                flash("This link is temporarily unavailable due to high traffic.", "warning")
-                return render_template("ddos_blocked.html", 
-                                    message="Temporarily Unavailable", 
-                                    description="This link is temporarily disabled due to unusual traffic patterns. Please try again later.")
-            elif protection_status == 'captcha_required':
-                if not _is_captcha_verified(link["id"]):
-                    force_refresh = request.args.get("refresh_captcha") == "1"
-                    question, cooldown_remaining = _generate_captcha_challenge(
-                        link["id"], force_refresh=force_refresh
-                    )
-                    return render_template(
-                        "ddos_blocked.html",
-                        message="Verification Required",
-                        description="Please solve the security check below to access this link.",
-                        captcha_required=True,
-                        captcha_question=question,
-                        captcha_cooldown=cooldown_remaining,
-                        captcha_error=None,
-                        link_code=code,
-                    )
-        
-        # Rate limiting check (Runs if link is not globally blocked)
-        rate_allowed, rate_status = ddos_protection.check_rate_limit(ip_address, link["id"])
-        if not rate_allowed:
-            if rate_status == 'rate_limited':
-                flash("Too many requests. Please slow down.", "warning")
-                return render_template("ddos_blocked.html", 
-                                    message="Rate Limited", 
-                                    description="You're making requests too quickly. Please wait a moment and try again.")
-            elif rate_status == 'burst_attack':
-                flash("Suspicious activity detected.", "danger")
-                return render_template("ddos_blocked.html", 
-                                    message="Blocked", 
-                                    description="Suspicious activity detected from your connection.")
+    ddos_response = _ddos_protection_response(link, code, link_owner)
+    if ddos_response is not None:
+        return ddos_response
 
     sess_id = ensure_session()
     user_agent = request.headers.get("User-Agent", "unknown")[:255]
@@ -658,13 +711,7 @@ def redirect_link(code):
     ddos_rules = ddos_protection.get_link_rules(link["id"])
     
     # Get behavior rule settings (separate from security profile)
-    behavior_rule = None
-    if link["behavior_rule_id"]:
-        behavior_rule = query_db("SELECT * FROM behavior_rules WHERE id = ?", [link["behavior_rule_id"]], one=True)
-    
-    if not behavior_rule:
-        # Fallback to user's default behavioral rule
-        behavior_rule = query_db("SELECT * FROM behavior_rules WHERE user_id = ? AND is_default = 1", [link["user_id"]], one=True)
+    behavior_rule = _get_link_behavior_rule(link)
     
     behavior, per_session_count = classify_behavior(link["id"], sess_id, visits, now, dict(behavior_rule) if behavior_rule else None)
     suspicious = detect_suspicious(visits, now, ip_hash, ddos_rules)
@@ -884,7 +931,18 @@ def password_protected(code):
         password_hash = get_link_password_hash(link)
         if not password_hash:
             return redirect(url_for("links.redirect_link", code=code))
-        
+
+        # Enforce expiration / click cap before showing the password form or
+        # accepting a password (password-protected links must expire too).
+        expiry_response = _link_expiry_response(link)
+        if expiry_response is not None:
+            return expiry_response
+
+        # Enforce the same DDoS protection and rate limits as regular links.
+        ddos_response = _ddos_protection_response(link, code, _link_owner(link))
+        if ddos_response is not None:
+            return ddos_response
+
         if request.method == "POST":
             password = request.form.get("password", "").strip()
             
@@ -955,17 +1013,15 @@ def password_protected(code):
                     [link["id"]],
                 )
                 
-                # Get the link owner's default behavior rule
-                behavior_rule = query_db(
-                    """
-                    SELECT * FROM behavior_rules 
-                    WHERE user_id = ? AND is_default = 1
-                    """,
-                    [link["user_id"]], one=True
-                )
-                
-                behavior, per_session_count = classify_behavior(link["id"], sess_id, visits, now, behavior_rule)
-                suspicious = detect_suspicious(visits, now, ip_hash)
+                # Get behavior rule settings: the link's own rule, else the owner's default
+                behavior_rule = _get_link_behavior_rule(link)
+
+                from ddos_protection import DDoSProtection
+                ddos_protection = current_app.extensions.setdefault("ddos", DDoSProtection(DATABASE))
+                ddos_rules = ddos_protection.get_link_rules(link["id"])
+
+                behavior, per_session_count = classify_behavior(link["id"], sess_id, visits, now, dict(behavior_rule) if behavior_rule else None)
+                suspicious = detect_suspicious(visits, now, ip_hash, ddos_rules)
                 target_url = decide_target(link, behavior, per_session_count)
                 
 
