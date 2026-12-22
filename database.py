@@ -205,6 +205,11 @@ def ensure_db():
     ensure_column("links", "expires_at", "expires_at TEXT")
     ensure_column("links", "max_clicks", "max_clicks INTEGER")
 
+    # Ensure users webhook columns (#97)
+    ensure_column("users", "ddos_webhook_url", "ddos_webhook_url TEXT")
+    ensure_column("users", "ddos_webhook_secret", "ddos_webhook_secret TEXT")
+    ensure_column("users", "ddos_webhook_enabled", "ddos_webhook_enabled INTEGER DEFAULT 0")
+
     # Ensure links preview image and metadata columns
     ensure_column("links", "preview_image", "preview_image TEXT")
     ensure_column("links", "preview_title", "preview_title TEXT")
@@ -318,4 +323,72 @@ def save_user_preferences(user_id, preferences):
             preferences["email_notifications"],
             preferences["auto_generate_codes"],
         ],
+    )
+
+
+def get_user_webhook_config(user_id):
+    """Return non-sensitive webhook settings for display/API responses."""
+    row = query_db(
+        "SELECT ddos_webhook_url, ddos_webhook_enabled, "
+        "CASE WHEN ddos_webhook_secret IS NOT NULL AND ddos_webhook_secret != '' THEN 1 ELSE 0 END AS has_secret "
+        "FROM users WHERE id = ?",
+        [user_id],
+        one=True,
+    )
+    if row is None:
+        return {"url": "", "enabled": False, "has_secret": False}
+    return {
+        "url": row["ddos_webhook_url"] or "",
+        "enabled": bool(row["ddos_webhook_enabled"]),
+        "has_secret": bool(row["has_secret"]),
+    }
+
+
+def get_user_webhook_delivery_config(user_id):
+    """Internal helper returning decrypted webhook settings for event delivery."""
+    from webhook_alerts import decrypt_webhook_secret
+
+    row = query_db(
+        "SELECT membership_tier, ddos_webhook_url, ddos_webhook_secret, ddos_webhook_enabled "
+        "FROM users WHERE id = ?",
+        [user_id],
+        one=True,
+    )
+    if row is None:
+        return None
+    if row["membership_tier"] != "elite_pro" or not row["ddos_webhook_enabled"]:
+        return None
+    url = (row["ddos_webhook_url"] or "").strip()
+    secret = decrypt_webhook_secret(row["ddos_webhook_secret"] or "")
+    if not url or not secret:
+        return None
+    return {"url": url, "secret": secret}
+
+
+def save_user_webhook_config(user_id, *, url=None, enabled=None, secret=None):
+    """Update one or more DDoS webhook settings for a user."""
+    fields = []
+    args = []
+    if url is not None:
+        fields.append("ddos_webhook_url = ?")
+        args.append(url)
+    if enabled is not None:
+        fields.append("ddos_webhook_enabled = ?")
+        args.append(1 if enabled else 0)
+    if secret is not None:
+        from webhook_alerts import encrypt_webhook_secret
+        fields.append("ddos_webhook_secret = ?")
+        args.append(encrypt_webhook_secret(secret) if secret else "")
+    if not fields:
+        return
+    args.append(user_id)
+    execute_db(f"UPDATE users SET {', '.join(fields)} WHERE id = ?", args)
+
+
+def delete_user_webhook_config(user_id):
+    """Remove a user's DDoS webhook configuration."""
+    execute_db(
+        "UPDATE users SET ddos_webhook_url = NULL, ddos_webhook_secret = NULL, "
+        "ddos_webhook_enabled = 0 WHERE id = ?",
+        [user_id],
     )
