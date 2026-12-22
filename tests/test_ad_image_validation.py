@@ -67,6 +67,25 @@ class UploadedAdImageTests(unittest.TestCase):
         self.app.config.update(TESTING=True, UPLOAD_FOLDER=self.upload_path)
         self.client = self.app.test_client()
         conn = sqlite3.connect(self.db_path)
+        # Security profile storage is initialized separately in some deployments;
+        # create the minimal fixture needed to test validation before any writes.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS security_profiles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                profile_name TEXT NOT NULL,
+                requests_per_ip_per_minute INTEGER DEFAULT 60,
+                requests_per_ip_per_hour INTEGER DEFAULT 1000,
+                requests_per_link_per_minute INTEGER DEFAULT 500,
+                burst_threshold INTEGER DEFAULT 100,
+                suspicious_threshold INTEGER DEFAULT 10,
+                ddos_threshold INTEGER DEFAULT 50,
+                rapid_click_limit REAL DEFAULT 0.1,
+                health_kill_switch INTEGER DEFAULT 20,
+                detection_window_minutes INTEGER DEFAULT 5,
+                is_default INTEGER DEFAULT 0
+            )
+        """)
         conn.execute(
             "INSERT INTO users (username, email, password_hash, membership_tier) VALUES (?, ?, ?, ?)",
             ("alice", "alice@example.com", "hash", "elite_pro"),
@@ -150,7 +169,7 @@ class UploadedAdImageTests(unittest.TestCase):
             with self.subTest(filename=filename):
                 response = self._submit(filename, make_image(format=format))
                 self.assertEqual(response.status_code, 302)
-                self.assertEqual(self._flash_messages()[-1].startswith("🎉"), True)
+                self.assertTrue(self._flash_messages()[-1].startswith("🎉"))
         self.assertEqual(self._ad_count(), 2)
 
     def test_individual_file_size_is_checked_before_save(self):
@@ -160,6 +179,17 @@ class UploadedAdImageTests(unittest.TestCase):
             file = FileStorage(stream=BytesIO(content), filename="picture.png")
             with self.assertRaisesRegex(ValueError, "maximum allowed upload size"):
                 ads.process_and_save_image(file, self.user_id)
+        self.assertEqual(self._saved_images(), [])
+        self.assertEqual(self._ad_count(), 0)
+
+    def test_flask_request_limit_returns_friendly_flash(self):
+        content = make_image()
+        self.app.config["MAX_CONTENT_LENGTH"] = len(content)
+        response = self._submit("picture.png", content)
+        self.assertEqual(response.status_code, 302)
+        self.assertTrue(any(
+            "maximum allowed upload size" in m for m in self._flash_messages()
+        ))
         self.assertEqual(self._saved_images(), [])
         self.assertEqual(self._ad_count(), 0)
 
