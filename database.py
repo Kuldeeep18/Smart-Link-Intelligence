@@ -204,7 +204,11 @@ def ensure_db():
     ensure_column("users", "premium_expires_at", "premium_expires_at TEXT")
 
     ensure_column("links", "expires_at", "expires_at TEXT")
+<<<<<<< HEAD
     ensure_column("links", "max_clicks", "max_clicks INTEGER")
+=======
+    ensure_column("links", "security_profile_id", "security_profile_id INTEGER")
+>>>>>>> 17d89b3 (fix: complete link pause and edit functionality)
 
     # Ensure links preview image and metadata columns
     ensure_column("links", "preview_image", "preview_image TEXT")

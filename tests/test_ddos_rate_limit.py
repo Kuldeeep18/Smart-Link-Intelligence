@@ -55,7 +55,7 @@ class TestPerIpRateLimiting(unittest.TestCase):
 
         cur.execute(
             "INSERT INTO links (user_id, code, primary_url, created_at) VALUES (?, ?, ?, ?)",
-            (elite_pro_user_id, "pro123", "https://example.com/pro", "2026-01-01T00:00:00"),
+            (elite_pro_user_id, "pro123", "https://example.com/pro", "2099-01-01T00:00:00"),
         )
         self.pro_link_id = cur.lastrowid
 

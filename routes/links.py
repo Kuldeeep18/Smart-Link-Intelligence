@@ -464,6 +464,9 @@ def redirect_link(code):
     link = query_db("SELECT * FROM links WHERE code = ?", [code], one=True)
     if not link:
         abort(404)
+    if link["state"] == "Paused":
+        flash("This link is currently paused.", "warning")
+        return redirect(url_for("main.landing"))
 
     # Check if link is password protected - ALWAYS require password
     password_hash = get_link_password_hash(link)
@@ -879,7 +882,9 @@ def password_protected(code):
         link = query_db("SELECT * FROM links WHERE code = ?", [code], one=True)
         if not link:
             abort(404)
-        
+        if link["state"] == "Paused":
+            flash("This link is currently paused.", "warning")
+            return redirect(url_for("main.landing"))
         # If link is not password protected, redirect to normal flow
         password_hash = get_link_password_hash(link)
         if not password_hash:
@@ -1038,7 +1043,60 @@ def password_protected(code):
         print(f"Error in password_protected route: {e}")
         flash("An error occurred. Please try again.", "danger")
         return redirect(url_for("main.landing"))
+@links_bp.route("/toggle-link/<int:link_id>", methods=["POST"])
+@login_required
+def toggle_link(link_id):
+    """Pause or resume a link owned by the current user."""
+    try:
+        link = query_db(
+            "SELECT id, user_id, state, auto_disabled FROM links WHERE id = ?",
+            [link_id],
+            one=True
+        )
 
+        if not link:
+            return jsonify({"success": False, "message": "Link not found"}), 404
+
+        if link["user_id"] != g.user["id"]:
+            return jsonify({"success": False, "message": "Unauthorized"}), 403
+
+        if link["auto_disabled"]:
+            return jsonify({
+                "success": False,
+                "message": "Recover this security-disabled link first."
+            }), 409
+
+        if link["state"] == "Paused":
+            new_state = "Active"
+            manually_paused = 0
+            activity = "resumed_link"
+        else:
+            new_state = "Paused"
+            manually_paused = 1
+            activity = "paused_link"
+
+        execute_db(
+            "UPDATE links SET state = ?, manually_paused = ? WHERE id = ? AND user_id = ?",
+            [new_state, manually_paused, link_id, g.user["id"]]
+        )
+
+        from admin_panel import track_user_activity
+        track_user_activity(
+            g.user["id"], activity, f"{new_state} link ID {link_id}"
+        )
+
+        return jsonify({
+            "success": True,
+            "state": new_state,
+            "message": f"Link {new_state.lower()} successfully"
+        })
+
+    except Exception as e:
+        print(f"Error toggling link: {e}")
+        return jsonify({
+            "success": False,
+            "message": "Unable to change link status"
+        }), 500
 
 @links_bp.route("/delete-link/<int:link_id>", methods=["POST"])
 @login_required
@@ -1074,8 +1132,10 @@ def delete_link(link_id):
 # Link Update Route
 @links_bp.route("/update-link", methods=["POST"])
 @login_required
+
+@login_required
 def update_link():
-    """Update an existing link's redirect URLs"""
+    """Update an existing link and its settings."""
     try:
         data = request.get_json(silent=True)
         if not isinstance(data, dict):
@@ -1084,38 +1144,29 @@ def update_link():
         raw_link_id = data.get("id")
         if isinstance(raw_link_id, bool):
             return jsonify({"success": False, "message": "Invalid link ID"}), 400
+
         if isinstance(raw_link_id, int):
             link_id = raw_link_id
-        elif isinstance(raw_link_id, str):
-            stripped_id = raw_link_id.strip()
-            if not stripped_id or not (stripped_id.isascii() and stripped_id.isdigit()):
-                return jsonify({"success": False, "message": "Invalid link ID"}), 400
-            try:
-                link_id = int(stripped_id)
-            except (ValueError, TypeError):
-                return jsonify({"success": False, "message": "Invalid link ID"}), 400
+        elif isinstance(raw_link_id, str) and raw_link_id.strip().isascii() and raw_link_id.strip().isdigit():
+            link_id = int(raw_link_id.strip())
         else:
             return jsonify({"success": False, "message": "Invalid link ID"}), 400
 
         if link_id < 1 or link_id > (1 << 63) - 1:
             return jsonify({"success": False, "message": "Invalid link ID"}), 400
 
-        raw_primary_url = data.get("primary_url")
-        raw_returning_url = data.get("returning_url", "")
-        raw_cta_url = data.get("cta_url", "")
+        fields = [
+            "primary_url", "returning_url", "cta_url",
+            "preview_title", "preview_description", "preview_image"
+        ]
 
-        if (
-            not isinstance(raw_primary_url, str)
-            or not isinstance(raw_returning_url, str)
-            or not isinstance(raw_cta_url, str)
-        ):
-            return jsonify({"success": False, "message": "URL fields must be strings"}), 400
+        for field in fields:
+            if field in data and not isinstance(data[field], str):
+                return jsonify({"success": False, "message": f"{field} must be a string"}), 400
 
-        primary_url = raw_primary_url.strip()
-        returning_url = raw_returning_url.strip()
-        cta_url = raw_cta_url.strip()
-
+        primary_url = data.get("primary_url", "").strip()
         if not primary_url:
+<<<<<<< HEAD
             return jsonify({"success": False, "message": "Link ID and Primary URL are required"}), 400
 
         max_clicks_present = "max_clicks" in data
@@ -1123,34 +1174,62 @@ def update_link():
         if max_clicks_error:
             return jsonify({"success": False, "message": max_clicks_error}), 400
             
+=======
+            return jsonify({"success": False, "message": "Primary URL is required"}), 400
+
+>>>>>>> 17d89b3 (fix: complete link pause and edit functionality)
         behavior_rule = data.get("behavior_rule")
         password = data.get("password")
-        
-        # Verify ownership
-        link = query_db("SELECT user_id, behavior_rule FROM links WHERE id = ?", [link_id], one=True)
+
+        if behavior_rule is not None and not isinstance(behavior_rule, str):
+            return jsonify({"success": False, "message": "Invalid behavior rule"}), 400
+
+        if password is not None and not isinstance(password, str):
+            return jsonify({"success": False, "message": "Invalid password"}), 400
+
+        link = query_db(
+            "SELECT user_id FROM links WHERE id = ?",
+            [link_id],
+            one=True
+        )
+
         if not link or link["user_id"] != g.user["id"]:
             return jsonify({"success": False, "message": "Unauthorized"}), 403
 
-        # Check Membership Limits for Behavior Rules
-        user_dict = dict(g.user) if g.user else {}
-        user_tier = user_dict.get("membership_tier", "free")
-        
-        # Enforce Feature Restrictions for Free Users
-        if user_tier == "free" and behavior_rule in ["progression", "password_protected"]:
-            return jsonify({"success": False, "message": f" The '{behavior_rule}' feature requires an upgrade."}), 403
+        user_tier = dict(g.user).get("membership_tier", "free")
 
-        # Prepare update query
-        update_fields = ["primary_url = ?", "returning_url = ?", "cta_url = ?"]
-        update_values = [primary_url, returning_url, cta_url]
-        
-        # Update behavior rule if provided
+        if user_tier == "free" and behavior_rule in ["progression", "password_protected"]:
+            return jsonify({
+                "success": False,
+                "message": f"The '{behavior_rule}' feature requires an upgrade."
+            }), 403
+
+        update_fields = [
+            "primary_url = ?",
+            "returning_url = ?",
+            "cta_url = ?"
+        ]
+
+        update_values = [
+            primary_url,
+            data.get("returning_url", "").strip(),
+            data.get("cta_url", "").strip()
+        ]
+
+        # Preview metadata
+        for field in ["preview_title", "preview_description", "preview_image"]:
+            if field in data:
+                update_fields.append(f"{field} = ?")
+                update_values.append(data[field].strip() or None)
+
+        # Behavior rule and password
         if behavior_rule:
             update_fields.append("behavior_rule = ?")
             update_values.append(behavior_rule)
-            
-            # clear specific fields based on rule
+
             if behavior_rule == "standard":
                 update_fields.append("password_hash = NULL")
+<<<<<<< HEAD
             elif behavior_rule == "password_protected":
                 # Password handling
                 if password:
@@ -1165,21 +1244,81 @@ def update_link():
 
         update_values.append(link_id)
         
+=======
+            elif behavior_rule == "password_protected" and password:
+                from werkzeug.security import generate_password_hash
+                update_fields.append("password_hash = ?")
+                update_values.append(generate_password_hash(password))
+
+        # Security profile
+        if "security_profile_id" in data:
+            raw_profile_id = data["security_profile_id"]
+
+            if raw_profile_id in (None, ""):
+                profile_id = None
+            else:
+                if isinstance(raw_profile_id, bool):
+                    return jsonify({"success": False, "message": "Invalid security profile"}), 400
+                try:
+                    profile_id = int(raw_profile_id)
+                    if profile_id < 1:
+                        raise ValueError
+                except (ValueError, TypeError):
+                    return jsonify({"success": False, "message": "Invalid security profile"}), 400
+
+                if user_tier != "elite_pro":
+                    return jsonify({"success": False, "message": "Security profiles require an upgrade."}), 403
+
+                profile = query_db(
+                    "SELECT id FROM security_profiles WHERE id = ? AND user_id = ?",
+                    [profile_id, g.user["id"]],
+                    one=True
+                )
+                if not profile:
+                    return jsonify({"success": False, "message": "Security profile not found"}), 404
+
+            update_fields.append("security_profile_id = ?")
+            update_values.append(profile_id)
+
+        # Expiration
+        if "expires_at" in data:
+            raw_expiration = data["expires_at"]
+
+            if raw_expiration in (None, ""):
+                expiration = None
+            elif isinstance(raw_expiration, str):
+                try:
+                    expiration = datetime.fromisoformat(raw_expiration).isoformat()
+                except ValueError:
+                    return jsonify({"success": False, "message": "Invalid expiration date"}), 400
+            else:
+                return jsonify({"success": False, "message": "Invalid expiration date"}), 400
+
+            update_fields.append("expires_at = ?")
+            update_values.append(expiration)
+
+        update_values.extend([link_id, g.user["id"]])
+
+>>>>>>> 17d89b3 (fix: complete link pause and edit functionality)
         from database import execute_db
         execute_db(
-            f"UPDATE links SET {', '.join(update_fields)} WHERE id = ?",
+            f"UPDATE links SET {', '.join(update_fields)} WHERE id = ? AND user_id = ?",
             update_values
         )
-        
-        # Track activity
+
         from admin_panel import track_user_activity
-        track_user_activity(g.user["id"], "update_link", f"Updated link ID {link_id}")
-        
+        track_user_activity(
+            g.user["id"], "update_link", f"Updated link ID {link_id}"
+        )
+
         return jsonify({"success": True, "message": "Link updated successfully"})
-        
+
     except Exception as e:
         print(f"Error updating link: {e}")
-        return jsonify({"success": False, "message": "An error occurred while updating the link"}), 500
+        return jsonify({
+            "success": False,
+            "message": "An error occurred while updating the link"
+        }), 500
 
 # Analytics routes (temporarily placed here due to file system issues)
 def _compute_week_trend(current_count, previous_count):

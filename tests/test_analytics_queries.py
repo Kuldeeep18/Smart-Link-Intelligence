@@ -24,7 +24,6 @@ class AnalyticsQueries(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
-            ALTER TABLE links ADD COLUMN security_profile_id INTEGER;
             CREATE TABLE security_profiles (user_id INTEGER, is_default INT);
             INSERT INTO behavior_rules
                 (user_id, rule_name, is_default, engaged_threshold)

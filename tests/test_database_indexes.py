@@ -29,7 +29,7 @@ class DatabaseIndexesTests(unittest.TestCase):
                 admin_panel.ensure_admin_tables()
 
             conn = sqlite3.connect(db_path)
-            self.addCleanup(conn.close)
+            
 
             indexes = {
                 row[0]
@@ -68,3 +68,4 @@ class DatabaseIndexesTests(unittest.TestCase):
                     r"USING (?:COVERING )?INDEX",
                     f"Expected index scan for {sql!r}, got {plan!r}",
                 )
+            conn.close()   
