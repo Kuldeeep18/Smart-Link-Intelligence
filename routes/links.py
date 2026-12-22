@@ -7,7 +7,10 @@ import os
 import re
 import sqlite3
 import csv
+import hmac
 import io
+import secrets
+import time
 from urllib.parse import urlparse
 from datetime import datetime, timedelta, timezone
 from collections import Counter
@@ -26,6 +29,111 @@ from utils import (
 )
 
 links_bp = Blueprint('links', __name__)
+
+CAPTCHA_TTL_SECONDS = 300          # 5 minutes
+CAPTCHA_VERIFIED_TTL_SECONDS = 600 # 10 minutes
+CAPTCHA_MAX_ATTEMPTS = 5
+CAPTCHA_COOLDOWN_SECONDS = 300     # 5 minutes
+
+
+def _get_captcha_store(key):
+    store = session.get(key)
+    if not isinstance(store, dict):
+        store = {}
+    return store
+
+
+def _get_captcha_cooldown_remaining(link_id, now=None):
+    now = now if now is not None else time.time()
+    store = _get_captcha_store("ddos_captcha")
+    entry = store.get(str(link_id))
+    if not isinstance(entry, dict):
+        return 0
+    cooldown_until = entry.get("cooldown_until", 0)
+    if cooldown_until and cooldown_until > now:
+        return int(cooldown_until - now) + 1
+    return 0
+
+
+def _generate_captcha_challenge(link_id, force_refresh=False):
+    """Create or reuse a server-side math CAPTCHA bound to link_id."""
+    now = time.time()
+    store = _get_captcha_store("ddos_captcha")
+    key = str(link_id)
+    existing = store.get(key)
+
+    if isinstance(existing, dict):
+        cooldown_until = existing.get("cooldown_until", 0)
+        if cooldown_until and cooldown_until > now:
+            return None, int(cooldown_until - now) + 1
+
+        if (
+            not force_refresh
+            and existing.get("question")
+            and existing.get("answer") is not None
+            and existing.get("expires_at", 0) > now
+        ):
+            return existing["question"], 0
+
+    # Generate arithmetic operands with Python's secrets module
+    left = secrets.randbelow(12) + 1
+    right = secrets.randbelow(12) + 1
+    op = secrets.choice(["+", "-"])
+    if op == "-" and right > left:
+        left, right = right, left
+    answer = str(left + right if op == "+" else left - right)
+    question = f"What is {left} {op} {right}?"
+
+    # Preserve attempt count across refreshes so users cannot reset attempts infinitely
+    attempts = existing.get("attempts", 0) if isinstance(existing, dict) and existing.get("expires_at", 0) > now else 0
+
+    store[key] = {
+        "link_id": int(link_id),
+        "question": question,
+        "answer": answer,
+        "expires_at": now + CAPTCHA_TTL_SECONDS,
+        "attempts": attempts,
+        "cooldown_until": 0,
+    }
+    session["ddos_captcha"] = store
+    session.modified = True
+    return question, 0
+
+
+def _is_captcha_verified(link_id):
+    now = time.time()
+    verified_store = _get_captcha_store("ddos_captcha_verified")
+    entry = verified_store.get(str(link_id))
+    if not isinstance(entry, dict):
+        return False
+    if entry.get("link_id") != int(link_id):
+        return False
+    expires_at = entry.get("expires_at", 0)
+    if expires_at > now:
+        return True
+    verified_store.pop(str(link_id), None)
+    session["ddos_captcha_verified"] = verified_store
+    session.modified = True
+    return False
+
+
+def _set_captcha_verified(link_id):
+    now = time.time()
+    verified_store = _get_captcha_store("ddos_captcha_verified")
+    verified_store[str(link_id)] = {
+        "link_id": int(link_id),
+        "expires_at": now + CAPTCHA_VERIFIED_TTL_SECONDS,
+    }
+    session["ddos_captcha_verified"] = verified_store
+    session.modified = True
+
+
+def _clear_captcha_challenge(link_id):
+    store = _get_captcha_store("ddos_captcha")
+    if str(link_id) in store:
+        store.pop(str(link_id), None)
+        session["ddos_captcha"] = store
+        session.modified = True
 
 _PREVIEW_BOT_RE = re.compile(
     r"(?:"
@@ -230,6 +338,122 @@ def create():
     return redirect(url_for("main.index"))
 
 
+@links_bp.route("/r/<code>/verify-captcha", methods=["POST"])
+def verify_captcha(code):
+    """Verify server-side math CAPTCHA for Level 3 DDoS-protected links."""
+    from ddos_protection import DDoSProtection
+
+    link = query_db("SELECT * FROM links WHERE code = ?", [code], one=True)
+    if not link:
+        abort(404)
+
+    ddos_protection = current_app.extensions.setdefault("ddos", DDoSProtection(DATABASE))
+    is_protected, protection_status = ddos_protection.is_link_protected(link["id"])
+
+    # Never bypass Level 4 or Level 5 protection
+    if is_protected and protection_status == "disabled":
+        flash("This link has been temporarily disabled due to suspicious activity.", "warning")
+        return render_template(
+            "ddos_blocked.html",
+            message="Link Disabled",
+            description="This link has been automatically disabled due to detected DDoS attacks.",
+        ), 403
+    if is_protected and protection_status == "temporary_disabled":
+        flash("This link is temporarily unavailable due to high traffic.", "warning")
+        return render_template(
+            "ddos_blocked.html",
+            message="Temporarily Unavailable",
+            description="This link is temporarily disabled due to unusual traffic patterns. Please try again later.",
+        ), 403
+    if not is_protected or protection_status != "captcha_required":
+        return redirect(url_for("links.redirect_link", code=code))
+
+    now = time.time()
+    store = _get_captcha_store("ddos_captcha")
+    key = str(link["id"])
+    entry = store.get(key)
+
+    # Check active cooldown
+    if isinstance(entry, dict):
+        cooldown_until = entry.get("cooldown_until", 0)
+        if cooldown_until and cooldown_until > now:
+            remaining = int(cooldown_until - now) + 1
+            return render_template(
+                "ddos_blocked.html",
+                message="Verification Required",
+                description="Too many failed verification attempts. Please wait before trying again.",
+                captcha_required=True,
+                captcha_question=None,
+                captcha_cooldown=remaining,
+                captcha_error="Verification temporarily locked due to repeated failed attempts.",
+                link_code=code,
+            ), 429
+
+    # Missing, mismatched, or expired challenge
+    if (
+        not isinstance(entry, dict)
+        or entry.get("link_id") != int(link["id"])
+        or entry.get("answer") is None
+        or entry.get("expires_at", 0) <= now
+    ):
+        question, cooldown_remaining = _generate_captcha_challenge(link["id"], force_refresh=True)
+        return render_template(
+            "ddos_blocked.html",
+            message="Verification Required",
+            description="Please solve the security check below to access this link.",
+            captcha_required=True,
+            captcha_question=question,
+            captcha_cooldown=cooldown_remaining,
+            captcha_error="Your verification challenge has expired. Please solve the new question.",
+            link_code=code,
+        ), 400
+
+    submitted = (request.form.get("captcha_answer") or "").strip()
+    expected = str(entry.get("answer", "")).strip()
+
+    if submitted and hmac.compare_digest(submitted, expected):
+        # Consume the challenge and grant short-lived per-link session verification
+        _clear_captcha_challenge(link["id"])
+        _set_captcha_verified(link["id"])
+        return redirect(url_for("links.redirect_link", code=code))
+
+    # Failed attempt: increment and apply cooldown after CAPTCHA_MAX_ATTEMPTS
+    attempts = int(entry.get("attempts", 0)) + 1
+    entry["attempts"] = attempts
+    if attempts >= CAPTCHA_MAX_ATTEMPTS:
+        entry["cooldown_until"] = now + CAPTCHA_COOLDOWN_SECONDS
+        entry["answer"] = None
+        entry["question"] = None
+        store[key] = entry
+        session["ddos_captcha"] = store
+        session.modified = True
+        return render_template(
+            "ddos_blocked.html",
+            message="Verification Required",
+            description="Too many failed verification attempts. Please wait before trying again.",
+            captcha_required=True,
+            captcha_question=None,
+            captcha_cooldown=CAPTCHA_COOLDOWN_SECONDS,
+            captcha_error="Maximum attempts exceeded. Please wait before trying again.",
+            link_code=code,
+        ), 429
+
+    store[key] = entry
+    session["ddos_captcha"] = store
+    session.modified = True
+    remaining_attempts = CAPTCHA_MAX_ATTEMPTS - attempts
+    return render_template(
+        "ddos_blocked.html",
+        message="Verification Required",
+        description="Please solve the security check below to access this link.",
+        captcha_required=True,
+        captcha_question=entry.get("question"),
+        captcha_cooldown=0,
+        captcha_error=f"Incorrect answer. Please try again ({remaining_attempts} attempt(s) remaining).",
+        link_code=code,
+    ), 400
+
+
 @links_bp.route("/r/<code>")
 def redirect_link(code):
     """Redirect to target URL based on link behavior"""
@@ -309,10 +533,21 @@ def redirect_link(code):
                                     message="Temporarily Unavailable", 
                                     description="This link is temporarily disabled due to unusual traffic patterns. Please try again later.")
             elif protection_status == 'captcha_required':
-                flash("Please verify you're human to continue.", "info")
-                return render_template("ddos_blocked.html", 
-                                    message="Verification Required", 
-                                    description="Please verify you're human to access this link.")
+                if not _is_captcha_verified(link["id"]):
+                    force_refresh = request.args.get("refresh_captcha") == "1"
+                    question, cooldown_remaining = _generate_captcha_challenge(
+                        link["id"], force_refresh=force_refresh
+                    )
+                    return render_template(
+                        "ddos_blocked.html",
+                        message="Verification Required",
+                        description="Please solve the security check below to access this link.",
+                        captcha_required=True,
+                        captcha_question=question,
+                        captcha_cooldown=cooldown_remaining,
+                        captcha_error=None,
+                        link_code=code,
+                    )
         
         # Rate limiting check (Runs if link is not globally blocked)
         rate_allowed, rate_status = ddos_protection.check_rate_limit(ip_address, link["id"])
