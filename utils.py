@@ -188,30 +188,7 @@ def detect_suspicious(visits, now: datetime, ip_hash: str = None, rules: dict = 
     """
     if not rules:
         rules = {'rapid_click_limit': 0.1}
-        
-    from flask import request
-    
-    # Check for load testing headers - allow legitimate load tests
-    if request and hasattr(request, 'headers'):
-        # Check for common load testing indicators
-        user_agent = request.headers.get("User-Agent", "").lower()
-        x_load_test = request.headers.get("X-Load-Test", "").lower()
-        
-        # Allow if explicitly marked as load test
-        if x_load_test == "true":
-            return False
-            
-        # Allow common load testing tools
-        load_test_agents = [
-            "jmeter", "apache-httpclient", "loadrunner", "gatling", 
-            "artillery", "k6", "wrk", "siege", "ab/", "curl/",
-            "python-requests", "go-http-client"
-        ]
-        
-        if any(agent in user_agent for agent in load_test_agents):
-            print(f"DEBUG: Whitelisted agent found in detect_suspicious: {user_agent}")
-            return False
-            
+
     if len(visits) < 3:
         return False
     
