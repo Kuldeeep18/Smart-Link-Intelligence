@@ -5,6 +5,7 @@ Database connection, queries, and setup functions
 
 import os
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from flask import g
 from config import DATABASE
 
@@ -41,10 +42,11 @@ def query_db(query: str, args=None, one=False):
 
 
 def execute_db(query: str, args=None):
-    """Execute database command"""
+    """Execute database command and return the affected row count."""
     db = get_db()
-    db.execute(query, args or [])
+    cur = db.execute(query, args or [])
     db.commit()
+    return cur.rowcount
 
 
 def close_db(error):
@@ -318,4 +320,34 @@ def save_user_preferences(user_id, preferences):
             preferences["email_notifications"],
             preferences["auto_generate_codes"],
         ],
+    )
+
+
+def prune_expired_visits(user_id=None):
+    """Delete visits older than each owner's analytics retention.
+
+    A retention of 0 means keep visits forever. With no user_id, every
+    user who saved a retention preference is pruned. Returns the number
+    of visits deleted.
+    """
+    if user_id is None:
+        rows = query_db(
+            "SELECT user_id FROM user_preferences "
+            "WHERE analytics_retention > 0"
+        )
+        return sum(prune_expired_visits(row["user_id"]) for row in rows)
+
+    row = query_db(
+        "SELECT analytics_retention FROM user_preferences WHERE user_id = ?",
+        [user_id],
+        one=True,
+    )
+    if row is None or not row["analytics_retention"]:
+        return 0
+    retention = row["analytics_retention"]
+    cutoff = (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=retention)).isoformat()
+    return execute_db(
+        "DELETE FROM visits WHERE ts < ? AND link_id IN "
+        "(SELECT id FROM links WHERE user_id = ?)",
+        [cutoff, user_id],
     )

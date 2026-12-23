@@ -7,7 +7,7 @@ import os
 from flask import Blueprint, render_template, request, redirect, url_for, g, jsonify, session, flash, send_file, current_app, abort
 from datetime import datetime
 from decorators import login_required
-from database import query_db
+from database import query_db, get_user_preferences
 from config import MEMBERSHIP_TIERS, USER_SESSION_KEY
 from chatbot import get_chat_response
 
@@ -107,7 +107,8 @@ def index():
                            new_link=new_link,
                            tier_info=tier_info,
                            link_count=link_count,
-                           user_tier=user_tier)
+                           user_tier=user_tier,
+                           preferences=get_user_preferences(g.user["id"]))
 
 
 @main_bp.route("/terms")

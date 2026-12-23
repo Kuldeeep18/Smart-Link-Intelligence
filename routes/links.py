@@ -18,7 +18,7 @@ from flask import Blueprint, current_app, render_template, request, redirect, ur
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from decorators import login_required, login_or_admin_required
-from database import query_db, execute_db
+from database import query_db, execute_db, get_user_preferences, prune_expired_visits
 from config import DATABASE, MEMBERSHIP_TIERS, RETURNING_WINDOW_HOURS, MULTI_CLICK_THRESHOLD, UPLOAD_FOLDER, ALLOWED_EXTENSIONS
 from utils import (
     generate_code, utcnow, get_link_password_hash, ensure_session, 
@@ -223,8 +223,11 @@ def create():
     else:
         expires_at = None
 
+    preferences = get_user_preferences(g.user["id"])
+
     # Enforce Feature Restrictions for Free Users
-    requested_rule = data.get("behavior_rule", "standard")
+    requested_rule = data.get("behavior_rule") or preferences["default_behavior"]
+    data["behavior_rule"] = requested_rule
     if user_tier == "free" and requested_rule in ["progression", "password_protected"]:
         data["behavior_rule"] = "standard"
         data["returning_url"] = ""
@@ -239,6 +242,11 @@ def create():
     max_clicks, max_clicks_error = parse_max_clicks(data.get("max_clicks"))
     if max_clicks_error:
         flash(max_clicks_error, "danger")
+        return redirect(url_for("main.index"))
+
+    if not preferences["auto_generate_codes"] and not data.get("code"):
+        flash("Custom alias is required because auto-generate link codes "
+              "is turned off in your preferences", "danger")
         return redirect(url_for("main.index"))
 
     code = data.get("code") or generate_code()
@@ -1520,6 +1528,9 @@ def analytics(code):
         link = query_db("SELECT * FROM links WHERE code = ?", [code], one=True)
         if not link or not _can_view_link_analytics(link):
             return "Link not found", 404
+
+        if link["user_id"]:
+            prune_expired_visits(link["user_id"])
 
         if g.get("user"):
             track_user_activity(g.user["id"], "view_analytics", f"Viewed analytics for link: {code}")

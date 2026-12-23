@@ -8,12 +8,21 @@ import sqlite3
 from datetime import datetime, timedelta
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, jsonify, g, current_app
 from werkzeug.security import generate_password_hash, check_password_hash
-from database import query_db, execute_db
+from database import query_db, execute_db, get_user_preferences
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from config import USER_SESSION_KEY
 from utils import send_email, validate_password_strength
 
 auth_bp = Blueprint('auth', __name__)
+
+
+def send_optional_email(user_id, to_email, subject, html_content):
+    """Send a non-security email only if the user opted in to them."""
+    if not get_user_preferences(user_id)["email_notifications"]:
+        return False
+    send_email(to_email=to_email, subject=subject, html_content=html_content)
+    return True
+
 
 def validate_password(password):
     """Validate password strength and return a list of errors."""
@@ -134,23 +143,22 @@ def signup():
                 [username_lower, email, generate_password_hash(password)],
             )
             
-            # Send Welcome Email
+            user = query_db("SELECT id FROM users WHERE username = ?", [username_lower], one=True)
+
             html_content = render_template(
                 "emails/welcome.html",
                 username=username,
                 host_url=request.host_url,
                 current_year=datetime.now().year
             )
-
-            # Send Welcome Email
-            send_email(
+            send_optional_email(
+                user["id"],
                 to_email=email,
                 subject="Welcome to Smart Link Intelligence!",
                 html_content=html_content
             )
-            
+
             # Log the user in automatically
-            user = query_db("SELECT id FROM users WHERE username = ?", [username_lower], one=True)
             session[USER_SESSION_KEY] = user["id"]
             
             # Track user registration activity
