@@ -90,15 +90,34 @@ Open `http://localhost:5000` in your browser.
 
 ### Environment Variables
 
-All optional configuration lives in `.env` (see [`.env.example`](.env.example)):
+All optional configuration lives in `.env` (see [`.env.example`](.env.example)).
 
 | Variable | Purpose |
 |---|---|
-| `FLASK_SECRET` | Flask session signing key (falls back to a dev default if unset) |
-| `EMAIL_USER` | SMTP email address for welcome emails (emails log to console if unset) |
-| `EMAIL_PASS` | SMTP app password for welcome emails |
-| `IP2LOCATION_API_KEY` | Optional IP2Location API key for detailed IP geolocation |
-| `SMARTLINK_DB` | Optional path to the SQLite database file (defaults to `smart_links.db` in the project root; use an absolute path) |
+| `FLASK_SECRET` | Flask session-signing key. Defaults to a development-only secret if unset. Set a long, random secret in production. |
+| `REQUIRE_FLASK_SECRET` | Set to `1` to enable strict validation and prevent startup with the default development secret. |
+| `FLASK_SECRET_STRICT` | Alias for `REQUIRE_FLASK_SECRET`. |
+| `SESSION_COOKIE_SECURE` | Set to `1` when serving over HTTPS to enable the Secure flag on session cookies. |
+| `FLASK_DEBUG` | Enables debug-mode handling during secret-key validation. Do not enable debug mode in production. |
+| `TRUST_PROXY_HEADERS` | Set to `1` only when running behind a trusted reverse proxy. Defaults to `0`. |
+| `PROXY_HOP_COUNT` | Number of trusted proxy hops used when resolving the client IP. Defaults to `1`. |
+| `EMAIL_USER` | Gmail SMTP address used to send emails. |
+| `EMAIL_PASS` | Gmail SMTP app password. If either email credential is missing, emails are mocked and printed to the console. |
+| `IP2LOCATION_API_KEY` | Optional API key for IP geolocation lookups. |
+| `SMARTLINK_DB` | Optional path to the SQLite database file. Defaults to `smart_links.db` in the project root. |
+
+### Password Reset
+
+The application supports password reset through the following files:
+
+- `routes/auth.py` — Handles the forgot-password and reset-password routes.
+- `templates/forgot_password.html` — Forgot-password form.
+- `templates/reset_password.html` — Form for setting a new password.
+- `templates/emails/password_reset.html` — HTML password-reset email template.
+
+Password-reset emails are sent using the configured SMTP credentials. If email credentials are missing, email sending is mocked and the message is printed to the console.
+
+Password-reset links expire after **one hour**.
 
 ---
 

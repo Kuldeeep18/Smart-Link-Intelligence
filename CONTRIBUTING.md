@@ -78,12 +78,35 @@ Every contribution follows this 4-step workflow:
    ```bash
    cp .env.example .env
    ```
-   All variables in `.env.example` (`FLASK_SECRET`, `EMAIL_USER`, `EMAIL_PASS`, `IP2LOCATION_API_KEY`) have safe development fallbacks or mock console logging if left blank locally.
+
+   The application configuration is managed through the `.env` file. See the Environment Variables section in the README for the complete list.
+
+   - `FLASK_SECRET` uses a development fallback if unset. Always set a long, random secret in production.
+   - `REQUIRE_FLASK_SECRET` or `FLASK_SECRET_STRICT` enables strict secret-key validation and prevents startup with the default development secret.
+   - `EMAIL_USER` and `EMAIL_PASS` are optional. If either is missing, email sending is mocked and the message is printed to the console.
+   - `SESSION_COOKIE_SECURE` should be set to `1` when serving over HTTPS.
+   - `TRUST_PROXY_HEADERS` should remain disabled unless the application is behind a trusted reverse proxy. Configure `PROXY_HOP_COUNT` to match the trusted proxy hops.
+   - `FLASK_DEBUG` enables debug-mode handling during secret-key validation. Do not enable debug mode in production.
+   - `IP2LOCATION_API_KEY` is optional for IP geolocation lookups.
+   - `SMARTLINK_DB` optionally specifies the SQLite database path.
+
 6. **Start the Flask server:**
    ```bash
    python app.py
    ```
+
    Visit `http://localhost:5000` in your browser. `ensure_db()` and `ensure_admin_tables()` run automatically on startup.
+
+### Password Reset
+
+The password-reset functionality is implemented in the following files:
+
+- `routes/auth.py` — Handles forgot-password and reset-password routes.
+- `templates/forgot_password.html` — Forgot-password form.
+- `templates/reset_password.html` — New-password form.
+- `templates/emails/password_reset.html` — Password-reset email template.
+
+Password-reset links expire after **one hour**. Email delivery uses the SMTP credentials configured in `.env`. If either email credential is missing, messages are mocked and printed to the console.
 
 ---
 
@@ -177,3 +200,24 @@ Contributors are welcome to **create a new issue, ⭐ star the repository, and s
 ## 🤝 Code of Conduct
 
 All contributors, mentors, and maintainers are expected to follow our [Code of Conduct](CODE_OF_CONDUCT.md). Be respectful, welcoming, and constructive in all interactions.
+---
+
+## ⚙️ Continuous Integration (CI)
+
+The project uses GitHub Actions to automatically check changes through `.github/workflows/ci.yml`.
+
+The workflow runs on:
+- Pushes to the `main` and `dev` branches.
+- Pull requests to the repository.
+
+### CI Checks
+
+The workflow tests against Python **3.10** and **3.13** on Ubuntu and performs these checks:
+
+1. **Dependency installation:** Installs project dependencies from `requirements.txt`, along with `flake8` and `pytest`.
+2. **Flake8:** Checks for syntax errors and undefined names using selected error codes.
+3. **Byte compilation:** Runs `compileall` to check Python modules for compilation errors.
+4. **Automation script tests:** Runs unit tests in `.github/scripts`.
+5. **Pytest:** Runs `pytest -q` if a `tests` directory or root-level test files exist.
+
+Make sure all applicable CI checks pass before expecting your pull request to be merged.
