@@ -95,7 +95,7 @@ def api_key_required(fn):
 
 def _get_owned_link(code):
     row = query_db(
-        f"SELECT {_LINK_FIELDS}, user_id FROM links WHERE code = ?",
+        f"SELECT {_LINK_FIELDS}, user_id, manually_paused, auto_disabled FROM links WHERE code = ?",
         [code],
         one=True,
     )
@@ -116,7 +116,7 @@ def list_links():
     except (TypeError, ValueError):
         return jsonify({"error": "Invalid pagination parameters"}), 400
 
-    if page < 1 or per_page < 1 or per_page > 100:
+    if page < 1 or page > 1_000_000 or per_page < 1 or per_page > 100:
         return jsonify({"error": "Invalid pagination parameters"}), 400
 
     offset = (page - 1) * per_page
@@ -293,8 +293,19 @@ def update_link(code):
         state = data["state"]
         if state not in ("Active", "Paused"):
             return jsonify({"error": "state must be 'Active' or 'Paused'"}), 400
+        if state == "Active" and row["auto_disabled"]:
+            return (
+                jsonify(
+                    {
+                        "error": "Link was automatically disabled by DDoS protection and cannot be resumed"
+                    }
+                ),
+                409,
+            )
         updates.append("state = ?")
         values.append(state)
+        updates.append("manually_paused = ?")
+        values.append(1 if state == "Paused" else 0)
 
     if not updates:
         return jsonify({"error": "No valid updatable fields provided"}), 400
@@ -326,6 +337,8 @@ def delete_link(code):
 
     try:
         execute_db("DELETE FROM visits WHERE link_id = ?", [row["id"]])
+        execute_db("DELETE FROM ddos_events WHERE link_id = ?", [row["id"]])
+        execute_db("DELETE FROM ad_impressions WHERE link_id = ?", [row["id"]])
         execute_db(
             "DELETE FROM links WHERE id = ? AND user_id = ?",
             [row["id"], g.api_user["id"]],
@@ -344,24 +357,27 @@ def get_link_stats(code):
     if err:
         return err
 
-    summary = query_db(
-        "SELECT COUNT(*) AS total_clicks, "
-        "COUNT(DISTINCT session_id) AS unique_visitors, "
-        "SUM(CASE WHEN is_suspicious = 1 THEN 1 ELSE 0 END) AS suspicious_clicks "
-        "FROM visits WHERE link_id = ?",
-        [row["id"]],
-        one=True,
-    )
-    top_countries = query_db(
-        "SELECT COALESCE(country, 'Unknown') AS country, COUNT(*) AS count "
-        "FROM visits WHERE link_id = ? GROUP BY country ORDER BY count DESC LIMIT 5",
-        [row["id"]],
-    )
-    top_devices = query_db(
-        "SELECT COALESCE(device, 'Unknown') AS device, COUNT(*) AS count "
-        "FROM visits WHERE link_id = ? GROUP BY device ORDER BY count DESC LIMIT 5",
-        [row["id"]],
-    )
+    try:
+        summary = query_db(
+            "SELECT COUNT(*) AS total_clicks, "
+            "COUNT(DISTINCT session_id) AS unique_visitors, "
+            "SUM(CASE WHEN is_suspicious = 1 THEN 1 ELSE 0 END) AS suspicious_clicks "
+            "FROM visits WHERE link_id = ?",
+            [row["id"]],
+            one=True,
+        )
+        top_countries = query_db(
+            "SELECT COALESCE(country, 'Unknown') AS country, COUNT(*) AS count "
+            "FROM visits WHERE link_id = ? GROUP BY country ORDER BY count DESC LIMIT 5",
+            [row["id"]],
+        )
+        top_devices = query_db(
+            "SELECT COALESCE(device, 'Unknown') AS device, COUNT(*) AS count "
+            "FROM visits WHERE link_id = ? GROUP BY device ORDER BY count DESC LIMIT 5",
+            [row["id"]],
+        )
+    except Exception:
+        return jsonify({"error": "Failed to fetch link statistics"}), 500
 
     return (
         jsonify(

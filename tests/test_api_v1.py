@@ -265,3 +265,98 @@ class ApiV1Tests(unittest.TestCase):
         remaining = conn.execute("SELECT COUNT(*) FROM api_keys WHERE user_id = ?", (self.alice_id,)).fetchone()[0]
         conn.close()
         self.assertEqual(remaining, 0)
+
+    def test_security_audit_regressions(self):
+        token, _ = self._create_key_via_settings(self.client, self.alice_id, "Key 1")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # 1. Pagination overflow returns 400 JSON instead of 500
+        overflow = self.client.get("/api/v1/links?page=1000000000000000000", headers=headers)
+        self.assertEqual(overflow.status_code, 400)
+        self.assertIn("pagination", overflow.get_json()["error"].lower())
+
+        # 2. Unknown /api/v1/ route returns JSON 404
+        not_found = self.client.get("/api/v1/unknown-endpoint", headers=headers)
+        self.assertEqual(not_found.status_code, 404)
+        self.assertIn("error", not_found.get_json())
+
+        # 3. Stateless /api/v1/ request does not emit Set-Cookie
+        anon_client = self.flask_app.test_client()
+        stateless_resp = anon_client.get("/api/v1/links", headers=headers)
+        self.assertEqual(stateless_resp.status_code, 200)
+        self.assertNotIn("Set-Cookie", stateless_resp.headers)
+
+        # 4. Create link, verify PATCH syncs manually_paused and blocks auto_disabled resume
+        created = anon_client.post(
+            "/api/v1/links",
+            json={"primary_url": "https://example.com/sync", "code": "sync_test"},
+            headers=headers,
+        )
+        self.assertEqual(created.status_code, 201)
+        link_id = created.get_json()["link"]["id"]
+
+        anon_client.patch("/api/v1/links/sync_test", json={"state": "Paused"}, headers=headers)
+        conn = sqlite3.connect(self.db_path)
+        self.assertEqual(
+            conn.execute("SELECT manually_paused FROM links WHERE id = ?", (link_id,)).fetchone()[0],
+            1,
+        )
+        anon_client.patch("/api/v1/links/sync_test", json={"state": "Active"}, headers=headers)
+        self.assertEqual(
+            conn.execute("SELECT manually_paused FROM links WHERE id = ?", (link_id,)).fetchone()[0],
+            0,
+        )
+        conn.execute("UPDATE links SET auto_disabled = 1 WHERE id = ?", (link_id,))
+        conn.execute(
+            "INSERT INTO ddos_events (link_id, event_type, severity, detected_at) VALUES (?, 'rate_limit', 2, '2026-12-24T00:00:00Z')",
+            (link_id,),
+        )
+        conn.commit()
+        conn.close()
+
+        blocked_resume = anon_client.patch(
+            "/api/v1/links/sync_test", json={"state": "Active"}, headers=headers
+        )
+        self.assertEqual(blocked_resume.status_code, 409)
+
+        # 5. DELETE cleans up ddos_events
+        self.assertEqual(anon_client.delete("/api/v1/links/sync_test", headers=headers).status_code, 200)
+        conn = sqlite3.connect(self.db_path)
+        self.assertEqual(
+            conn.execute("SELECT COUNT(*) FROM ddos_events WHERE link_id = ?", (link_id,)).fetchone()[0],
+            0,
+        )
+
+        # 6. Maintenance mode returns JSON 503 for /api/v1/*
+        conn.execute(
+            "INSERT OR REPLACE INTO system_settings (setting_key, setting_value) VALUES ('maintenance_mode', '1')"
+        )
+        conn.commit()
+        conn.close()
+        maint_resp = anon_client.get("/api/v1/links", headers=headers)
+        self.assertEqual(maint_resp.status_code, 503)
+        self.assertIn("maintenance", maint_resp.get_json()["error"].lower())
+
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("UPDATE system_settings SET setting_value = '0' WHERE setting_key = 'maintenance_mode'")
+        conn.commit()
+        conn.close()
+
+        # 7. Active API key cap (max 5)
+        for i in range(2, 6):
+            self._create_key_via_settings(self.client, self.alice_id, f"Key {i}")
+        csrf = self._login_as(self.client, self.alice_id)
+        sixth_resp = self.client.post(
+            "/settings/api-keys",
+            data={"name": "Key 6", "csrf_token": csrf},
+            follow_redirects=True,
+        )
+        self.assertEqual(sixth_resp.status_code, 200)
+        self.assertIn("maximum of 5 active api keys", sixth_resp.data.decode("utf-8").lower())
+        conn = sqlite3.connect(self.db_path)
+        key_count = conn.execute(
+            "SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND revoked_at IS NULL",
+            (self.alice_id,),
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(key_count, 5)

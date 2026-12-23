@@ -58,6 +58,15 @@ def list_api_keys():
 @login_required
 def create_api_key():
     """Create a new SHA-256 hashed API key and reveal the raw token once."""
+    active_count = query_db(
+        "SELECT COUNT(*) AS count FROM api_keys WHERE user_id = ? AND revoked_at IS NULL",
+        [g.user["id"]],
+        one=True,
+    )["count"]
+    if active_count >= 5:
+        flash("Maximum of 5 active API keys allowed. Revoke an existing key first.", "warning")
+        return redirect(url_for("user.settings"))
+
     name = (request.form.get("name") or "").strip()
     if not name or len(name) > 64:
         flash("API key name must be between 1 and 64 characters", "danger")
