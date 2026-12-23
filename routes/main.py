@@ -126,6 +126,17 @@ def documentation():
 def contact():
     """Handle contact form submissions"""
     try:
+        from rate_limiter import enforce_auth_rate_limit
+
+        email = request.form.get("email", "").strip().lower()
+        limited = enforce_auth_rate_limit(
+            "contact",
+            identifier=email or None,
+            json_only=True,
+        )
+        if limited is not None:
+            return limited
+
         name = request.form.get("name", "").strip()
         email = request.form.get("email", "").strip()
         subject = request.form.get("subject", "").strip()

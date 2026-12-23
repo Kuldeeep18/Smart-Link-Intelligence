@@ -99,6 +99,12 @@ All optional configuration lives in `.env` (see [`.env.example`](.env.example)):
 | `EMAIL_PASS` | SMTP app password for welcome emails |
 | `IP2LOCATION_API_KEY` | Optional IP2Location API key for detailed IP geolocation |
 | `SMARTLINK_DB` | Optional path to the SQLite database file (defaults to `smart_links.db` in the project root; use an absolute path) |
+| `AUTH_RATE_LIMIT_ENABLED` | Set to `0`/`false` to disable sliding-window throttling on auth and `/contact` routes (enabled by default) |
+| `AUTH_RATE_LIMIT_BYPASS` | Set to `1`/`true` to bypass auth/contact rate limits in automated test environments |
+| `AUTH_RATE_LIMIT_MAX_KEYS` | Maximum in-memory sliding-window buckets retained per worker process (defaults to `10000`) |
+| `AUTH_LIMIT_<ACTION>_MAX` / `_WINDOW` | Override default limit and window seconds for `LOGIN` (`5/60s`), `ADMIN_LOGIN` (`5/300s`), `SIGNUP` (`5/300s`), `FORGOT_PASSWORD` (`5/300s`), `RESET_PASSWORD` (`5/300s`), or `CONTACT` (`5/300s`) |
+
+> **Multi-worker note:** Both `DDoSProtection` and `AuthRateLimiter` store sliding-window counters in per-process memory. When running multiple WSGI/Gunicorn workers, each worker maintains independent rate-limit counters unless backed by a shared external store.
 
 ---
 
