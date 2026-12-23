@@ -48,11 +48,32 @@ document.addEventListener('DOMContentLoaded', function () {
     // Initial localization
     localizeTimestamps();
 
+    const quickCreateModal = document.getElementById('quickCreateModal');
+    if (quickCreateModal) {
+        const behaviorRule = quickCreateModal.querySelector('#modalBehaviorRule');
+        const progressiveFields = quickCreateModal.querySelector('#modalProgressiveFields');
+        const urls = progressiveFields.querySelectorAll('input[type="url"]');
+
+        window.toggleModalFields = function () {
+            const isProgression = behaviorRule.value === 'progression';
+            progressiveFields.style.display = isProgression ? 'block' : 'none';
+            urls.forEach(input => {
+                input.required = isProgression;
+                input.disabled = !isProgression;
+            });
+        };
+
+        quickCreateModal.addEventListener('hidden.bs.modal', function () {
+            behaviorRule.querySelector('option[selected]').selected = true;
+            window.toggleModalFields();
+        });
+        window.toggleModalFields();
+    }
+
     // Global functions for navigation
     window.showCreateLinkModal = function () {
         if (window.APP_CONFIG && window.APP_CONFIG.isAuthenticated) {
-            const modal = new bootstrap.Modal(document.getElementById('quickCreateModal'));
-            modal.show();
+            if (quickCreateModal) bootstrap.Modal.getOrCreateInstance(quickCreateModal).show();
         } else {
             window.location.href = window.APP_CONFIG ? window.APP_CONFIG.loginUrl : '/login';
         }
