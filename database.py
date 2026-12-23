@@ -170,6 +170,27 @@ def ensure_db():
         )
     """)
 
+    # Security profiles table (elite_pro per-link DDoS thresholds)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS security_profiles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            profile_name TEXT NOT NULL,
+            requests_per_ip_per_minute INTEGER DEFAULT 60,
+            requests_per_ip_per_hour INTEGER DEFAULT 1000,
+            requests_per_link_per_minute INTEGER DEFAULT 500,
+            burst_threshold INTEGER DEFAULT 100,
+            suspicious_threshold INTEGER DEFAULT 10,
+            ddos_threshold INTEGER DEFAULT 50,
+            rapid_click_limit REAL DEFAULT 0.3,
+            health_kill_switch INTEGER DEFAULT 5,
+            detection_window_minutes INTEGER DEFAULT 5,
+            is_default INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY(user_id) REFERENCES users(id)
+        )
+    """)
+
     # DDoS Events table
     conn.execute("""
         CREATE TABLE IF NOT EXISTS ddos_events (
@@ -204,6 +225,7 @@ def ensure_db():
     ensure_column("users", "premium_expires_at", "premium_expires_at TEXT")
     ensure_column("links", "expires_at", "expires_at TEXT")
     ensure_column("links", "max_clicks", "max_clicks INTEGER")
+    ensure_column("links", "security_profile_id", "security_profile_id INTEGER")
 
     # Ensure links preview image and metadata columns
     ensure_column("links", "preview_image", "preview_image TEXT")
