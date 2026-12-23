@@ -13,7 +13,7 @@ def login_required(fn):
     def wrapper(*args, **kwargs):
         if not g.get("user"):
             flash("Please log in to continue", "warning")
-            return redirect(url_for("login"))
+            return redirect(url_for("auth.login"))
         return fn(*args, **kwargs)
     return wrapper
 
@@ -24,6 +24,6 @@ def login_or_admin_required(fn):
     def wrapper(*args, **kwargs):
         if not g.get("user") and not session.get("admin_uid"):
             flash("Please log in to continue", "warning")
-            return redirect(url_for("login"))
+            return redirect(url_for("auth.login"))
         return fn(*args, **kwargs)
     return wrapper

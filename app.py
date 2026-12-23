@@ -146,7 +146,7 @@ def _before_request():
         maintenance_setting = query_db("SELECT setting_value FROM system_settings WHERE setting_key = 'maintenance_mode'", one=True)
         if maintenance_setting and maintenance_setting['setting_value'] == '1':
             # Direct check for admin session
-            is_admin = session.get('admin_id') is not None
+            is_admin = bool(session.get('admin_uid'))
             
             # Exemptions:
             # 1. Static files (css, js, images)
