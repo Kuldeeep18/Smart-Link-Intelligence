@@ -20,6 +20,7 @@ from routes.auth import auth_bp
 from routes.links import links_bp
 from routes.user import user_bp
 from routes.ads import ads_bp
+from routes.api import api_bp
 # Note: Analytics routes temporarily integrated into other modules due to file system issues
 
 
@@ -68,6 +69,7 @@ def create_app() -> Flask:
     app.register_blueprint(links_bp)
     app.register_blueprint(user_bp)
     app.register_blueprint(ads_bp)
+    app.register_blueprint(api_bp)
 
         # Register custom error handlers
     @app.errorhandler(404)
@@ -110,6 +112,11 @@ def get_csrf_token() -> str:
 def _verify_csrf():
     """Enforce CSRF token on state-changing requests."""
     if request.method in ("GET", "HEAD", "OPTIONS", "TRACE"):
+        return None
+    # Bearer-authenticated REST API v1 requests are stateless and exempt from CSRF;
+    # cookie-authenticated routes remain strictly protected.
+    auth_header = request.headers.get("Authorization", "")
+    if request.path.startswith("/api/v1/") and auth_header.startswith("Bearer "):
         return None
     csrf_enabled = current_app.config.get(
         "CSRF_ENABLED", not current_app.config.get("TESTING", False)

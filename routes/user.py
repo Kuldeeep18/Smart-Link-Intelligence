@@ -3,8 +3,10 @@ Smart Link Intelligence - User Management Routes
 User settings, notifications, upgrade, and account management
 """
 
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
-from flask import Blueprint, render_template, request, redirect, url_for, flash, g
+from flask import Blueprint, render_template, request, redirect, url_for, flash, g, session, jsonify
 from werkzeug.security import check_password_hash, generate_password_hash
 from decorators import login_required
 from database import query_db, execute_db, get_user_preferences, save_user_preferences
@@ -27,9 +29,76 @@ def settings():
     
     # Track settings view
     track_user_activity(g.user["id"], "view_settings", "Viewed account settings")
-    
+
+    api_keys = query_db(
+        "SELECT id, name, key_prefix, created_at, last_used_at, revoked_at "
+        "FROM api_keys WHERE user_id = ? ORDER BY created_at DESC, id DESC",
+        [g.user["id"]],
+    )
+    new_api_key = session.pop("new_api_key", None)
+
     return render_template("settings.html", total_links=total_links, total_clicks=total_clicks,
-                           preferences=get_user_preferences(g.user["id"]))
+                           preferences=get_user_preferences(g.user["id"]),
+                           api_keys=api_keys, new_api_key=new_api_key)
+
+
+@user_bp.route("/settings/api-keys", methods=["GET"])
+@login_required
+def list_api_keys():
+    """List API key metadata for the current user."""
+    rows = query_db(
+        "SELECT id, name, key_prefix, created_at, last_used_at, revoked_at "
+        "FROM api_keys WHERE user_id = ? ORDER BY created_at DESC, id DESC",
+        [g.user["id"]],
+    )
+    return jsonify({"api_keys": [dict(r) for r in rows]}), 200
+
+
+@user_bp.route("/settings/api-keys", methods=["POST"])
+@login_required
+def create_api_key():
+    """Create a new SHA-256 hashed API key and reveal the raw token once."""
+    name = (request.form.get("name") or "").strip()
+    if not name or len(name) > 64:
+        flash("API key name must be between 1 and 64 characters", "danger")
+        return redirect(url_for("user.settings"))
+
+    raw_token = f"sli_{secrets.token_urlsafe(32)}"
+    key_prefix = raw_token[:12]
+    key_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    execute_db(
+        "INSERT INTO api_keys (user_id, name, key_prefix, key_hash, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        [g.user["id"], name, key_prefix, key_hash, now_iso],
+    )
+    session["new_api_key"] = {"name": name, "token": raw_token}
+    flash("API key created. Copy it now — it will not be shown again.", "success")
+    return redirect(url_for("user.settings"))
+
+
+@user_bp.route("/settings/api-keys/<int:key_id>/revoke", methods=["POST"])
+@login_required
+def revoke_api_key(key_id):
+    """Revoke an owned API key."""
+    row = query_db(
+        "SELECT id, user_id, revoked_at FROM api_keys WHERE id = ?",
+        [key_id],
+        one=True,
+    )
+    if not row or row["user_id"] != g.user["id"]:
+        flash("API key not found", "danger")
+        return redirect(url_for("user.settings"))
+
+    if not row["revoked_at"]:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        execute_db(
+            "UPDATE api_keys SET revoked_at = ? WHERE id = ? AND user_id = ?",
+            [now_iso, key_id, g.user["id"]],
+        )
+        flash("API key revoked", "info")
+    return redirect(url_for("user.settings"))
 
 
 @user_bp.route("/settings/update", methods=["POST"])
@@ -132,6 +201,7 @@ def delete_account():
     execute_db("DELETE FROM links WHERE user_id = ?", [g.user["id"]])
     execute_db("DELETE FROM personalized_ads WHERE user_id = ?", [g.user["id"]])
     execute_db("DELETE FROM user_preferences WHERE user_id = ?", [g.user["id"]])
+    execute_db("DELETE FROM api_keys WHERE user_id = ?", [g.user["id"]])
     execute_db("DELETE FROM users WHERE id = ?", [g.user["id"]])
     
     from flask import session
