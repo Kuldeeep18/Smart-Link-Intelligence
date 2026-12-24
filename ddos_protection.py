@@ -299,9 +299,10 @@ class DDoSProtection:
                 protection_level=protection_level,
                 action=action,
             )
-        except Exception:
+        except Exception as exc:
             # Never allow webhook errors to interrupt DDoS protection
-            pass
+            import logging
+            logging.getLogger(__name__).warning("Failed to dispatch DDoS webhook: %s", type(exc).__name__)
 
     def apply_protection(self, link_id, protection_level):
         """Apply protection measures based on severity"""
