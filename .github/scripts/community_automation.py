@@ -11,15 +11,16 @@ Issue comments
     assigned issue with no open linked PR, that earlier assignment is cancelled
     and switched to the new issue (one issue per contributor at a time).
 
-Pull requests (auto-merge into the contribution branch, `dev`)
+Pull requests (targeting the contribution branch, `dev`; auto-merge disabled by default)
   - PRs opened against `main` are moved to `dev`; `main` is maintainer-only.
   - The PR must link an open issue (`Closes #N`) that is assigned to its author.
   - The PR must have a filled-in description, no merge conflicts and green CI.
   - PRs that touch maintainer-only paths (`.github/`, LICENSE, ...) are labelled
     `needs-human-review` and never auto-merged.
   - At most MAX_MERGES_PER_DAY merged PRs per contributor per UTC day.
-  - Eligible PRs get the `wocs` + level labels from their issue and are
-    squash-merged into `dev`.
+  - Auto-merge is disabled by default (`SLI_AUTO_MERGE=false`): passing PRs receive
+    a ready-for-review comment for human maintainer labeling and merge so every
+    WOCS contribution counts on the leaderboard.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ CONTRIB_BRANCH = os.environ.get("SLI_CONTRIB_BRANCH", "dev")
 PROTECTED_BRANCH = os.environ.get("SLI_PROTECTED_BRANCH", "main")
 ACTIVE_EPOCH_ISO = os.environ.get("SLI_ACTIVE_EPOCH", "2026-11-28T00:00:00Z")
 MAX_MERGES_PER_DAY = int(os.environ.get("SLI_MAX_PRS_PER_DAY", "2"))
+AUTO_MERGE_ENABLED = os.environ.get("SLI_AUTO_MERGE", "false").strip().lower() == "true"
 REQUIRED_CI_CHECK_NAMES = tuple(
     name.strip()
     for name in os.environ.get("SLI_REQUIRED_CHECKS", "check (3.10),check (3.13)").split(",")
@@ -399,7 +401,7 @@ def handle_issue_comment(client: GitHubClient, number: int, commenter: str, comm
         f"- 🔀 Branch from `{CONTRIB_BRANCH}` in your fork and open the PR against `{CONTRIB_BRANCH}`.\n"
         f"- 🔗 Put `Closes #{number}` in the PR description and fill in the template.\n"
         "- 🧪 Test locally and make sure you understand every line (see the AI policy).\n"
-        f"- ✅ Once CI passes the PR merges automatically (max {MAX_MERGES_PER_DAY} merged PRs per contributor per day).\n\n"
+        f"- ✅ Once CI passes, a maintainer will review, label, and merge your PR (max {MAX_MERGES_PER_DAY} merged PRs per contributor per day).\n\n"
         "Happy coding! 🚀"
     ))
 
@@ -524,8 +526,21 @@ def evaluate_pr(client: GitHubClient, pr: dict[str, Any], merged_today: dict[str
     if merged_today[key] >= MAX_MERGES_PER_DAY:
         _comment_once(client, comments, num, f"daily-cap:{utc_day}", (
             f"Hi @{author} 👋 — this PR passes every check, but you've reached the limit of {MAX_MERGES_PER_DAY} merged PRs "
-            f"for {utc_day} (UTC). It stays queued and merges automatically tomorrow."
+            f"for {utc_day} (UTC). It stays queued for maintainer review tomorrow."
         ))
+        return False
+
+    # Bot auto-merge is disabled by default so every WOCS PR receives human maintainer review and counts on the leaderboard.
+    if not AUTO_MERGE_ENABLED:
+        _comment_once(client, comments, num, f"ready-for-review:{short}", (
+            f"Hi @{author} 👋 — all automated checks passed!\n\n"
+            f"- 🔗 Issue #{inum} assigned to you\n"
+            "- ✅ CI passed, no conflicts\n"
+            f"- 📊 Merged today ({utc_day} UTC): {merged_today[key]}/{MAX_MERGES_PER_DAY}\n\n"
+            "Bot auto-merge is **disabled** so every WOCS contribution receives a human maintainer review and counts on the leaderboard. "
+            "A maintainer will review, apply exact `wocs` + single `level 1`/`level 2`/`level 3` labels, and merge this PR!"
+        ))
+        print(f"PR #{num}: ready for human maintainer review/merge (auto-merge disabled).")
         return False
 
     # Apply and strictly verify exact WOCS + single level label BEFORE merging.

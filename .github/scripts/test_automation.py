@@ -159,6 +159,72 @@ class SwitchAssignmentTests(unittest.TestCase):
         self.assertEqual(client.assigned, [])
 
 
+class AutoMergeDisabledTests(unittest.TestCase):
+    class _FakePrClient:
+        def __init__(self):
+            self.owner = "kuldeeep18"
+            self.dry_run = False
+            self.posted = []
+            self.merged = []
+            self.labeled = []
+            self.comments = {}
+
+        def get_comments(self, number):
+            return self.comments.get(number, [])
+
+        def get_issue(self, number):
+            return {
+                "number": 10,
+                "state": "open",
+                "labels": [{"name": "wocs"}, {"name": "level 2"}],
+                "assignees": [{"login": "alice"}],
+            }
+
+        def get_check_runs(self, sha):
+            return [
+                {"name": "check (3.10)", "status": "completed", "conclusion": "success"},
+                {"name": "check (3.13)", "status": "completed", "conclusion": "success"},
+            ]
+
+        def merged_today_count(self, username, utc_day):
+            return 0
+
+        def comment(self, number, body):
+            self.posted.append((number, body))
+            self.comments.setdefault(number, []).append({"body": body})
+
+        def add_labels(self, number, labels):
+            self.labeled.append((number, labels))
+
+        def merge(self, number, head_sha):
+            self.merged.append((number, head_sha))
+
+    def test_auto_merge_disabled_by_default(self):
+        self.assertFalse(ca.AUTO_MERGE_ENABLED)
+        client = self._FakePrClient()
+        pr = {
+            "number": 200,
+            "title": "fix: ten",
+            "author": {"login": "alice", "is_bot": False},
+            "body": "Closes #10\n\nFixed issue ten cleanly with tests included.",
+            "state": "OPEN",
+            "createdAt": "2026-12-24T00:00:00Z",
+            "isDraft": False,
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN",
+            "labels": [],
+            "headRefOid": "deadbeef123456",
+            "baseRefName": "dev",
+            "files": [{"path": "routes/links.py"}],
+        }
+        self.assertFalse(ca.evaluate_pr(client, pr, {}, "2026-12-24"))
+        self.assertEqual(client.merged, [])
+        self.assertEqual(client.labeled, [])
+        self.assertTrue(any("ready-for-review" in body for n, body in client.posted if n == 200))
+        self.assertFalse(ca.evaluate_pr(client, pr, {}, "2026-12-24"))
+        self.assertEqual(sum(1 for n, body in client.posted if n == 200 and "ready-for-review" in body), 1)
+
+
 class PublisherTests(unittest.TestCase):
     def test_parse(self):
         title, labels, body = pi.parse_queue_file(

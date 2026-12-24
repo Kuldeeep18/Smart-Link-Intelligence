@@ -1,7 +1,7 @@
 name: Community Automation
 
-# Assigns issues on `/assign`, and auto-merges contributor PRs into `dev`
-# once they meet the rules in .github/scripts/community_automation.py.
+# Assigns issues on `/assign`, and evaluates contributor PRs against `dev`
+# (bot auto-merge is disabled by default so a human maintainer reviews & merges).
 # Always runs the trusted copy of the script from the default branch, never PR code.
 
 on:
@@ -65,9 +65,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Evaluate and merge eligible PRs
+      - name: Evaluate PRs and notify when ready for maintainer review
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SLI_AUTO_MERGE: "false"
           EVENT_NAME: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           DRY_RUN: ${{ inputs.dry_run }}
