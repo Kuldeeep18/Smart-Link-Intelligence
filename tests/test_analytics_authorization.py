@@ -29,6 +29,8 @@ class AnalyticsAuthorizationTests(unittest.TestCase):
                     VALUES (1, 1, 'owned', 'https://example.org', '2026-01-01');
                 INSERT INTO visits (link_id, session_id, ip_hash, ts, ip_address)
                     VALUES (1, 'fixture', 'hash', '2026-01-01', '192.0.2.1');
+                INSERT INTO user_preferences (user_id, analytics_retention)
+                    VALUES (1, 0);
             """)
 
         app = Flask(__name__)

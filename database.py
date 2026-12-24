@@ -5,6 +5,7 @@ Database connection, queries, and setup functions
 
 import os
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from flask import g
 from config import DATABASE
 
@@ -41,10 +42,11 @@ def query_db(query: str, args=None, one=False):
 
 
 def execute_db(query: str, args=None):
-    """Execute database command"""
+    """Execute database command and return the affected row count."""
     db = get_db()
-    db.execute(query, args or [])
+    cur = db.execute(query, args or [])
     db.commit()
+    return cur.rowcount
 
 
 def close_db(error):
@@ -340,4 +342,60 @@ def save_user_preferences(user_id, preferences):
             preferences["email_notifications"],
             preferences["auto_generate_codes"],
         ],
+    )
+
+
+def retention_cutoff(user_id):
+    """Return the oldest retained visit timestamp, or None for forever.
+
+    Users without a saved preferences row use the default retention.
+    A retention of 0 or less means keep visits forever. The cutoff uses
+    the space-separated format SQLite's datetime('now') produces.
+    """
+    if not user_id:
+        return None
+    retention = int(get_user_preferences(user_id)["analytics_retention"])
+    if retention <= 0:
+        return None
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(
+        days=retention
+    )
+    return cutoff.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def visit_retention_clause(user_id, column="ts"):
+    """Return an SQL fragment and params keeping only retained visits.
+
+    Stored timestamps may use a 'T' separator while the cutoff uses a
+    space, so both sides are normalized before comparing; otherwise a
+    visit on the cutoff date could be dropped up to a day early.
+    """
+    cutoff = retention_cutoff(user_id)
+    if cutoff is None:
+        return "", []
+    return f" AND substr(replace({column}, 'T', ' '), 1, 19) >= ?", [cutoff]
+
+
+def prune_expired_visits(user_id=None):
+    """Delete visits older than each owner's analytics retention.
+
+    A retention of 0 or less means keep visits forever, and users
+    without a saved preferences row fall back to the default retention.
+    With no user_id, every link owner is pruned. Returns the number of
+    visits deleted.
+    """
+    if user_id is None:
+        rows = query_db(
+            "SELECT DISTINCT user_id FROM links WHERE user_id IS NOT NULL"
+        )
+        return sum(prune_expired_visits(row["user_id"]) for row in rows)
+
+    cutoff = retention_cutoff(user_id)
+    if cutoff is None:
+        return 0
+    return execute_db(
+        "DELETE FROM visits "
+        "WHERE substr(replace(ts, 'T', ' '), 1, 19) < ? AND link_id IN "
+        "(SELECT id FROM links WHERE user_id = ?)",
+        [cutoff, user_id],
     )

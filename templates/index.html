@@ -103,11 +103,11 @@
 
               <div class="col-md-6">
                 <label for="customAlias" class="form-label fw-semibold">
-                  <i class="bi bi-tag me-1"></i>Custom Alias (Optional)
+                  <i class="bi bi-tag me-1"></i>Custom Alias{% if preferences.auto_generate_codes %} (Optional){% else %} <span class="text-danger">*</span>{% endif %}
                 </label>
                 <input type="text" name="code" id="customAlias" class="form-control form-control-lg" placeholder="my-custom-link"
-                  maxlength="24">
-                <div class="form-text">Leave blank for auto-generated code</div>
+                  maxlength="24"{% if not preferences.auto_generate_codes %} required{% endif %}>
+                <div class="form-text">{% if preferences.auto_generate_codes %}Leave blank for auto-generated code{% else %}Required, auto-generate link codes is off in your preferences{% endif %}</div>
               </div>
 
               <div class="col-md-6">
@@ -404,8 +404,8 @@
                 </label>
                 <select class="form-select form-select-lg" name="behavior_rule" id="behaviorRule"
                   onchange="showHideFields()">
-                  <option value="standard" selected>Standard Redirect (Same destination)</option>
-                  <option value="progression" {% if user_tier=='free' %}disabled{% endif %}>
+                  <option value="standard" {% if preferences.default_behavior != 'progression' or user_tier == 'free' %}selected{% endif %}>Standard Redirect (Same destination)</option>
+                  <option value="progression" {% if preferences.default_behavior == 'progression' and user_tier != 'free' %}selected{% endif %} {% if user_tier=='free' %}disabled{% endif %}>
                     Progressive Redirect {% if user_tier == 'free' %}(Elite Feature 🔒){% else %}(Different URLs for
                     different behaviors){% endif %}
                   </option>

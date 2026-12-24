@@ -27,6 +27,8 @@ class AnalyticsQueries(unittest.TestCase):
             INSERT INTO behavior_rules
                 (user_id, rule_name, is_default, engaged_threshold)
                 VALUES (1, 'custom', 1, 4);
+            INSERT INTO user_preferences (user_id, analytics_retention)
+                VALUES (1, 0);
         """)
         self.add_link(1)
         self.app = Flask(__name__)
