@@ -24,6 +24,7 @@ from database import query_db, execute_db, get_user_preferences, visit_retention
 from config import ADMIN_SESSION_KEY, DATABASE, MEMBERSHIP_TIERS, RETURNING_WINDOW_HOURS, MULTI_CLICK_THRESHOLD, UPLOAD_FOLDER, ALLOWED_EXTENSIONS
 
 ALLOWED_BEHAVIOR_RULES = frozenset({"standard", "progression", "password_protected"})
+
 from utils import (
     generate_code, utcnow, get_link_password_hash, ensure_session,
     get_client_ip, hash_value, detect_region, detect_device,
@@ -305,6 +306,7 @@ def create():
     if requested_rule not in ALLOWED_BEHAVIOR_RULES:
         flash("Invalid behavior rule", "danger")
         return redirect(url_for("main.index"))
+
     data["behavior_rule"] = requested_rule
     if user_tier == "free" and requested_rule in ["progression", "password_protected"]:
         data["behavior_rule"] = "standard"

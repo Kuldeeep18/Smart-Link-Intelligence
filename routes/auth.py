@@ -24,6 +24,24 @@ def send_optional_email(user_id, to_email, subject, html_content):
     return True
 
 
+def validate_password(password):
+    """Validate password strength and return a list of errors."""
+    errors = []
+
+    if len(password) < 8:
+        errors.append("Password must be at least 8 characters long")
+    if not re.search(r'[A-Z]', password):
+        errors.append("Password must contain at least one uppercase letter")
+    if not re.search(r'[a-z]', password):
+        errors.append("Password must contain at least one lowercase letter")
+    if not re.search(r'\d', password):
+        errors.append("Password must contain at least one number")
+    if not re.search(r'[!@#$%^&*(),.?":{}|<>]', password):
+        errors.append("Password must contain at least one special character")
+
+    return errors
+
+
 def generate_password_reset_token(user):
     serializer = URLSafeTimedSerializer(
         current_app.secret_key,
