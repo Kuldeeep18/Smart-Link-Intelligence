@@ -99,19 +99,25 @@ function updateSerialNumbers() {
 }
 
 function showAlert(type, message) {
-    // Create alert element
+    if (typeof window.showToast === 'function') {
+        window.showToast(message, type);
+        return;
+    }
+
     const alertDiv = document.createElement('div');
     alertDiv.className = `alert alert-${type} alert-dismissible fade show position-fixed`;
     alertDiv.style.cssText = 'top: 20px; right: 20px; z-index: 9999; min-width: 300px;';
-    alertDiv.innerHTML = `
-    ${message}
-    <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-  `;
 
-    // Add to page
+    const textNode = document.createTextNode(String(message ?? ''));
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'btn-close';
+    closeBtn.setAttribute('data-bs-dismiss', 'alert');
+
+    alertDiv.appendChild(textNode);
+    alertDiv.appendChild(closeBtn);
     document.body.appendChild(alertDiv);
 
-    // Auto remove after 5 seconds
     setTimeout(() => {
         if (alertDiv.parentNode) {
             alertDiv.remove();
