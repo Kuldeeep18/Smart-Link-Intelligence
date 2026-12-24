@@ -2,7 +2,10 @@
 
 import csv
 import io
+import os
+import shutil
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime
@@ -12,6 +15,8 @@ from flask import Flask, g
 
 import database
 from routes import links
+
+REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 
 class CsvHourlyTimezoneTests(unittest.TestCase):
@@ -25,8 +30,6 @@ class CsvHourlyTimezoneTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
-            ALTER TABLE links ADD COLUMN security_profile_id INTEGER;
-            CREATE TABLE security_profiles (user_id INTEGER, is_default INT);
             INSERT INTO users (id, username, password_hash)
                 VALUES (1, 'owner', 'test');
             INSERT INTO links (id, user_id, code, primary_url, created_at)
@@ -86,6 +89,18 @@ class CsvHourlyTimezoneTests(unittest.TestCase):
         self.assertEqual(csv_hours, {"3:00": 1, "18:00": 2})
         self.assertEqual(csv_hours, analytics_hours)
 
+    def test_export_csv_parses_trailing_z_utc_timestamps(self):
+        self.add_visit("v1", "2026-01-10T18:00:00Z", "Asia/Kolkata")
+
+        resp, rows = self._call_export_csv()
+        self.assertEqual(resp.status_code, 200)
+        csv_hours = {
+            key: int(val)
+            for category, key, val in rows[1:]
+            if category == "Hourly (UTC)"
+        }
+        self.assertEqual(csv_hours, {"18:00": 1})
+
     def test_visitor_tz_mode_buckets_in_visitor_local_time(self):
         self.add_visit("v1", "2026-01-10T18:00:00", "Asia/Kolkata")
         self.add_visit("v2", "2026-01-10T03:30:00", "America/New_York")
@@ -116,6 +131,19 @@ class CsvHourlyTimezoneTests(unittest.TestCase):
         categories = [row[0] for row in invalid_rows[1:]]
         self.assertIn("Hourly (UTC)", categories)
         self.assertNotIn("Hourly (=cmd)", categories)
+
+    def test_client_csv_export_js_suite_if_node_available(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js not available")
+        test_path = os.path.join(REPO_ROOT, "tests", "test_csv_export_client.mjs")
+        result = subprocess.run(
+            [node, "--test", test_path],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + "\n" + result.stderr)
 
 
 if __name__ == "__main__":

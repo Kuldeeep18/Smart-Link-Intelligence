@@ -2133,7 +2133,10 @@ def export_csv(code_id):
     bucketed_hours = []
     for row in hourly_raw:
         try:
-            dt = datetime.fromisoformat(row["ts"])
+            ts_str = row["ts"]
+            if isinstance(ts_str, str) and ts_str.endswith("Z"):
+                ts_str = ts_str[:-1] + "+00:00"
+            dt = datetime.fromisoformat(ts_str)
             dt_utc = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
             if use_visitor_tz:
                 tz_name = row["timezone"] or "UTC"

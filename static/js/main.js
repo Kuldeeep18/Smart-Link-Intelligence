@@ -745,15 +745,17 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function sanitizeCsvCell(value) {
-        if (typeof value !== 'string' || !value.trim()) {
+        if (typeof value !== 'string' || value.length === 0) {
             return value;
         }
-        const trimmed = value.replace(/^[ \t\r\n]+/, '');
-        if (
-            value[0] === '\t' ||
-            value[0] === '\r' ||
-            (trimmed && ['=', '+', '-', '@'].includes(trimmed[0]))
-        ) {
+        if (value[0] === '\t' || value[0] === '\r' || value[0] === '\n') {
+            return "'" + value;
+        }
+        const trimmed = value.trimStart();
+        if (!trimmed) {
+            return value;
+        }
+        if (['=', '+', '-', '@'].includes(trimmed[0])) {
             return "'" + value;
         }
         return value;
@@ -800,7 +802,13 @@ document.addEventListener('DOMContentLoaded', function () {
         // City data
         if (Array.isArray(data.cities)) {
             data.cities.forEach(c => {
-                const cityLabel = c.country ? `${c.city}, ${c.country}` : c.city;
+                const cityName = c.city ? String(c.city).trim() : '';
+                const countryName = c.country ? String(c.country).trim() : '';
+                if (!cityName && !countryName) return;
+                const cityLabel =
+                    cityName && countryName
+                        ? `${cityName}, ${countryName}`
+                        : (cityName || countryName);
                 rows.push(['City', cityLabel, c.count]);
             });
         }
