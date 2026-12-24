@@ -92,7 +92,7 @@ class PreferencesEnforcementTests(unittest.TestCase):
         conn.close()
         return link_id
 
-    def _add_visit(self, link_id, days_ago):
+    def _add_visit(self, link_id, days_ago, ts=None):
         conn = self._conn()
         conn.execute(
             "INSERT INTO visits (link_id, session_id, ip_hash, user_agent, "
@@ -100,7 +100,7 @@ class PreferencesEnforcementTests(unittest.TestCase):
             "city, timezone, referrer, ip_address, target_url) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (link_id, "s", "h", "ua",
-             (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days_ago)).isoformat(),
+             ts or (datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days_ago)).isoformat(),
              "Curious", "Chrome", "Desktop", "Linux", "ISP", "Dhaka",
              "Bangladesh", "Dhaka", "Asia/Dhaka", "", "127.0.0.1",
              "https://example.com"),
@@ -188,7 +188,7 @@ class PreferencesEnforcementTests(unittest.TestCase):
             self.assertEqual(prune_expired_visits(self.user_id), 1)
         self.assertEqual(self._visit_count(), 1)
 
-    def test_prune_all_users_and_analytics_lazy_cleanup(self):
+    def test_prune_all_users_and_analytics_filters_without_deleting(self):
         link_id = self._add_link()
         self._add_visit(link_id, days_ago=100)
         self._add_visit(link_id, days_ago=1)
@@ -196,12 +196,60 @@ class PreferencesEnforcementTests(unittest.TestCase):
 
         page = self.client.get("/links/prefcode")
         self.assertEqual(page.status_code, 200)
-        self.assertEqual(self._visit_count(), 1)
+        self.assertEqual(self._visit_count(), 2)
 
-        self._add_visit(link_id, days_ago=100)
         with self.flask_app.app_context():
             self.assertEqual(prune_expired_visits(), 1)
         self.assertEqual(self._visit_count(), 1)
+
+    def test_negative_retention_keeps_all_visits(self):
+        link_id = self._add_link()
+        self._add_visit(link_id, days_ago=400)
+        self._save(analytics_retention=-30)
+        with self.flask_app.app_context():
+            self.assertEqual(prune_expired_visits(self.user_id), 0)
+        self.assertEqual(self._visit_count(), 1)
+
+    def test_missing_preferences_row_uses_default_retention(self):
+        link_id = self._add_link()
+        self._add_visit(link_id, days_ago=100)
+        self._add_visit(link_id, days_ago=1)
+        with self.flask_app.app_context():
+            self.assertEqual(prune_expired_visits(self.user_id), 1)
+        self.assertEqual(self._visit_count(), 1)
+
+    def test_timestamp_separator_does_not_shift_cutoff(self):
+        link_id = self._add_link()
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        kept = (now - timedelta(days=29, hours=23)).strftime(
+            "%Y-%m-%d %H:%M:%S"
+        )
+        expired = (now - timedelta(days=30, hours=1)).isoformat()
+        self._add_visit(link_id, days_ago=0, ts=kept)
+        self._add_visit(link_id, days_ago=0, ts=expired)
+        self._save(analytics_retention=30)
+        with self.flask_app.app_context():
+            self.assertEqual(prune_expired_visits(self.user_id), 1)
+        self.assertEqual(self._visit_count(), 1)
+
+    def test_exports_and_overview_filter_by_retention(self):
+        link_id = self._add_link()
+        self._add_visit(link_id, days_ago=40)
+        self._add_visit(link_id, days_ago=5)
+        self._save(analytics_retention=30)
+
+        csv_page = self.client.get("/links/prefcode/csv")
+        self.assertEqual(csv_page.status_code, 200)
+        self.assertIn(b"Summary,Total Clicks,1", csv_page.data)
+
+        excel_page = self.client.get("/links/prefcode/export-excel")
+        self.assertEqual(excel_page.status_code, 200)
+        self.assertIn(b"Total Records: 1", excel_page.data)
+
+        overview = self.client.get("/analytics-overview")
+        self.assertEqual(overview.status_code, 200)
+        self.assertIn(b'<h4 class="mb-0">1</h4>', overview.data)
+        self.assertEqual(self._visit_count(), 2)
 
     def test_optional_email_respects_preference(self):
         self._save(email_notifications=0)
