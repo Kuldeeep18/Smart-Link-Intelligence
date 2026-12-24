@@ -12,7 +12,7 @@
     .feedback-card.status-new {
         border-left-color: #28a745;
     }
-    .feedback-card.status-reviewed {
+    .feedback-card.status-responded {
         border-left-color: #ffc107;
     }
     .feedback-card.status-closed {
@@ -71,8 +71,8 @@
                     <div class="card-body">
                         <div class="d-flex justify-content-between">
                             <div>
-                                <h4 class="mb-0">{{ stats.reviewed }}</h4>
-                                <p class="mb-0">Reviewed</p>
+                                <h4 class="mb-0">{{ stats.responded }}</h4>
+                                <p class="mb-0">Responded</p>
                             </div>
                             <div class="align-self-center">
                                 <i class="fas fa-eye fa-2x"></i>
@@ -101,19 +101,19 @@
         <!-- Filter Buttons -->
         <div class="mb-3">
             <div class="btn-group" role="group">
-                <a href="{{ url_for('admin.feedbacks', status='all') }}" 
+                <a href="{{ url_for('admin.feedbacks', status='all') }}"
                    class="btn btn-outline-primary {% if status_filter == 'all' %}active{% endif %}">
                     All Feedbacks
                 </a>
-                <a href="{{ url_for('admin.feedbacks', status='new') }}" 
+                <a href="{{ url_for('admin.feedbacks', status='new') }}"
                    class="btn btn-outline-success {% if status_filter == 'new' %}active{% endif %}">
                     New ({{ stats.new }})
                 </a>
-                <a href="{{ url_for('admin.feedbacks', status='reviewed') }}" 
-                   class="btn btn-outline-warning {% if status_filter == 'reviewed' %}active{% endif %}">
-                    Reviewed ({{ stats.reviewed }})
+                <a href="{{ url_for('admin.feedbacks', status='responded') }}"
+                   class="btn btn-outline-warning {% if status_filter == 'responded' %}active{% endif %}">
+                    Responded ({{ stats.responded }})
                 </a>
-                <a href="{{ url_for('admin.feedbacks', status='closed') }}" 
+                <a href="{{ url_for('admin.feedbacks', status='closed') }}"
                    class="btn btn-outline-secondary {% if status_filter == 'closed' %}active{% endif %}">
                     Closed ({{ stats.closed }})
                 </a>
@@ -128,15 +128,15 @@
                     <div>
                         <h5 class="mb-0">{{ feedback.subject }}</h5>
                         <small class="text-muted">
-                            From: {{ feedback.name }} ({{ feedback.email }}) • 
+                            From: {{ feedback.name }} ({{ feedback.email }}) •
                             {{ feedback.submitted_at[:19] }}
                         </small>
                     </div>
                     <div>
                         {% if feedback.status == 'new' %}
                             <span class="badge bg-success">New</span>
-                        {% elif feedback.status == 'reviewed' %}
-                            <span class="badge bg-warning">Reviewed</span>
+                        {% elif feedback.status == 'responded' %}
+                            <span class="badge bg-warning">Responded</span>
                         {% elif feedback.status == 'closed' %}
                             <span class="badge bg-secondary">Closed</span>
                         {% endif %}
@@ -153,11 +153,11 @@
                             </button>
                             <ul class="dropdown-menu">
                                 <li><a class="dropdown-item" href="#" data-feedback-id="{{ feedback.id }}" data-status="new" onclick="updateStatus(this.dataset.feedbackId, this.dataset.status)">Mark as New</a></li>
-                                <li><a class="dropdown-item" href="#" data-feedback-id="{{ feedback.id }}" data-status="reviewed" onclick="updateStatus(this.dataset.feedbackId, this.dataset.status)">Mark as Reviewed</a></li>
+                                <li><a class="dropdown-item" href="#" data-feedback-id="{{ feedback.id }}" data-status="responded" onclick="updateStatus(this.dataset.feedbackId, this.dataset.status)">Mark as Responded</a></li>
                                 <li><a class="dropdown-item" href="#" data-feedback-id="{{ feedback.id }}" data-status="closed" onclick="updateStatus(this.dataset.feedbackId, this.dataset.status)">Mark as Closed</a></li>
                             </ul>
                         </div>
-                        
+
                         <button class="btn btn-danger btn-sm" data-feedback-id="{{ feedback.id }}" onclick="deleteFeedback(this.dataset.feedbackId)">
                             <i class="fas fa-trash"></i> Delete
                         </button>
@@ -194,7 +194,7 @@ function submitResponse(event, feedbackId) {
     event.preventDefault();
     const form = event.target;
     const formData = new FormData(form);
-    
+
     fetch(`/admin/feedbacks/${feedbackId}/respond`, {
         method: 'POST',
         body: formData
@@ -216,7 +216,7 @@ function submitResponse(event, feedbackId) {
 function updateStatus(feedbackId, status) {
     const formData = new FormData();
     formData.append('status', status);
-    
+
     fetch(`/admin/feedbacks/${feedbackId}/status`, {
         method: 'POST',
         body: formData
