@@ -13,6 +13,7 @@ import admin_panel
 import app as app_module
 import config
 import database
+from routes.links import _evaluate_and_persist_state
 from utils import utcnow
 from werkzeug.security import generate_password_hash
 
@@ -207,6 +208,107 @@ class PasswordLinkGuardTests(unittest.TestCase):
             self.assertIn(b"Link Disabled", page.data)
             unlocked = self._unlock("disabled")
             self.assertIn(b"Link Disabled", unlocked.data)
+
+    # -- referrer attribution & state evaluation --------------------------
+    def test_password_link_attributes_in_app_and_header_referrers(self):
+        cases = [
+            ("tw_ua", {"User-Agent": "Twitter for iPhone"}, "Twitter"),
+            ("li_ua", {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) [LinkedInApp]"}, "LinkedIn"),
+            ("tg_ua", {"User-Agent": "Telegram/10.2 (Android)"}, "Telegram"),
+            ("fb_iab", {"User-Agent": "Mozilla/5.0 [FB_IAB/FB4A;FBAV/420.0;]"}, "Facebook"),
+            ("fb_msg", {"User-Agent": "Mozilla/5.0 Messenger/410.0"}, "Facebook"),
+            ("fb_4a", {"User-Agent": "Mozilla/5.0 FB4A"}, "Facebook"),
+            ("hdr_x", {"User-Agent": "Mozilla/5.0", "Referer": "https://x.com/thread/1"}, "Twitter"),
+            ("hdr_self", {"User-Agent": "Mozilla/5.0", "Referer": "http://localhost/dashboard"}, "no referrer"),
+        ]
+        for code, headers, expected in cases:
+            with self.subTest(code=code):
+                link_id = self._add_link(f"ref_{code}")
+                resp = self.client.post(
+                    f"/p/ref_{code}?direct=true",
+                    data={"password": PASSWORD},
+                    headers=headers,
+                )
+                self.assertEqual(resp.status_code, 302)
+                self.assertEqual(resp.headers["Location"], "https://example.com/primary")
+                conn = sqlite3.connect(self.db_path)
+                row = conn.execute(
+                    "SELECT referrer FROM visits WHERE link_id = ?", (link_id,)
+                ).fetchone()
+                conn.close()
+                self.assertEqual(row[0], expected)
+
+    def test_password_link_transitions_to_high_interest(self):
+        link_id = self._add_link("hotpass")
+        now_iso = utcnow().isoformat()
+        conn = sqlite3.connect(self.db_path)
+        for idx in range(9):
+            conn.execute(
+                "INSERT INTO visits (link_id, session_id, ip_hash, user_agent, ts, behavior) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (link_id, f"s{idx}", f"h{idx}", "Mozilla/5.0", now_iso, "Curious"),
+            )
+        conn.commit()
+        conn.close()
+
+        resp = self.client.post("/p/hotpass?direct=true", data={"password": PASSWORD}, headers=UA)
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.headers["Location"], "https://example.com/returning")
+
+        conn = sqlite3.connect(self.db_path)
+        row = conn.execute(
+            "SELECT state, auto_disabled FROM links WHERE id = ?", (link_id,)
+        ).fetchone()
+        conn.close()
+        self.assertEqual(tuple(row), ("High Interest", 0))
+
+    def test_password_link_auto_disables_on_kill_switch_threshold(self):
+        conn = sqlite3.connect(self.db_path)
+        profile_id = conn.execute(
+            "INSERT INTO security_profiles "
+            "(user_id, profile_name, suspicious_threshold, ddos_threshold, health_kill_switch, is_default) "
+            "VALUES (?, ?, 50, 100, 2, 0)",
+            (self.user_id, "strict_kill"),
+        ).lastrowid
+        conn.commit()
+        conn.close()
+
+        link_id = self._add_link("killpass", security_profile_id=profile_id)
+        now_iso = utcnow().isoformat()
+        conn = sqlite3.connect(self.db_path)
+        for idx in range(2):
+            conn.execute(
+                "INSERT INTO visits (link_id, session_id, ip_hash, user_agent, ts, behavior, is_suspicious) "
+                "VALUES (?, ?, ?, ?, ?, ?, 1)",
+                (link_id, f"s{idx}", f"h{idx}", "Mozilla/5.0", now_iso, "Curious"),
+            )
+        conn.commit()
+        conn.close()
+
+        resp = self.client.post("/p/killpass?direct=true", data={"password": PASSWORD}, headers=UA)
+        self.assertEqual(resp.status_code, 302)
+        self.assertNotIn("example.com", resp.headers["Location"])
+        self.assertTrue(any("inactive" in m.lower() for m in self._flashes()))
+
+        conn = sqlite3.connect(self.db_path)
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT state, auto_disabled, protection_level, ddos_detected_at FROM links WHERE id = ?",
+            (link_id,),
+        ).fetchone()
+        conn.close()
+        self.assertEqual(row["state"], "Inactive")
+        self.assertEqual(row["auto_disabled"], 1)
+        self.assertEqual(row["protection_level"], 5)
+        self.assertIsNotNone(row["ddos_detected_at"])
+
+    def test_evaluate_and_persist_state_preserves_manual_pause(self):
+        link_id = self._add_link("pausedpass", state="Paused", manually_paused=1)
+        with self.flask_app.app_context():
+            conn = database.get_db()
+            link = conn.execute("SELECT * FROM links WHERE id = ?", (link_id,)).fetchone()
+            new_state = _evaluate_and_persist_state(link, utcnow(), {"health_kill_switch": 20})
+            self.assertEqual(new_state, "Paused")
 
 
 if __name__ == "__main__":
