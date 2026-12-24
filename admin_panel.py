@@ -258,6 +258,12 @@ def ensure_admin_tables():
 def admin_login():
     """Admin login page - requires password every time"""
     if request.method == 'POST':
+        from rate_limiter import enforce_auth_rate_limit
+
+        limited = enforce_auth_rate_limit("admin_login", template="admin/login.html")
+        if limited is not None:
+            return limited
+
         password = request.form.get('password', '').strip()
         
         if not password:
