@@ -23,18 +23,27 @@ import config
 
 logger = logging.getLogger(__name__)
 
-# Bounded background worker pool so slow/malicious endpoints cannot exhaust threads
-_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ddos-webhook")
+# Bounded background worker pool & queue so slow/malicious endpoints cannot exhaust threads/memory
+_MAX_WORKERS = 4
+_MAX_PENDING_TASKS = 64
+_EXECUTOR = ThreadPoolExecutor(max_workers=_MAX_WORKERS, thread_name_prefix="ddos-webhook")
+_PENDING_SEM = threading.BoundedSemaphore(_MAX_PENDING_TASKS)
 
 # Deduplication cache: {(link_id, event_type, protection_level): timestamp}
 _DEDUP_LOCK = threading.Lock()
 _DEDUP_CACHE = {}
 _DEDUP_WINDOW_SECONDS = 30.0
+_DEDUP_MAX_SIZE = 1000
 
 WEBHOOK_CONNECT_TIMEOUT = 5.0
 WEBHOOK_READ_TIMEOUT = 5.0
 WEBHOOK_MAX_RETRIES = 2
 WEBHOOK_MAX_REDIRECTS = 3
+WEBHOOK_MAX_RESPONSE_BYTES = 65536  # 64 KiB
+ALLOWED_WEBHOOK_PORTS = frozenset({80, 443})
+
+_NAT64_NETWORK = ipaddress.ip_network("64:ff9b::/96")
+_NAT64_LOCAL_NETWORK = ipaddress.ip_network("64:ff9b:1::/48")
 
 BLOCKED_HOSTNAMES = frozenset({
     "localhost",
@@ -44,45 +53,56 @@ BLOCKED_HOSTNAMES = frozenset({
 })
 
 
-def _get_encryption_key_bytes() -> bytes:
-    raw = os.environ.get("WEBHOOK_ENCRYPTION_KEY") or os.environ.get("FLASK_SECRET") or config.DEFAULT_FLASK_SECRET
-    return hashlib.sha256(raw.encode("utf-8")).digest()
+def _get_encryption_subkeys() -> tuple:
+    """Derive separate encryption and MAC subkeys from a real environment secret.
+
+    Fails closed if neither WEBHOOK_ENCRYPTION_KEY nor a non-default FLASK_SECRET is set.
+    """
+    raw = os.environ.get("WEBHOOK_ENCRYPTION_KEY") or os.environ.get("FLASK_SECRET")
+    if not raw or config.is_default_secret(raw):
+        raise RuntimeError(
+            "Webhook secret encryption requires WEBHOOK_ENCRYPTION_KEY or a non-default FLASK_SECRET."
+        )
+    master = hashlib.sha256(raw.encode("utf-8")).digest()
+    enc_key = hmac.new(master, b"webhook-enc-v1", hashlib.sha256).digest()
+    mac_key = hmac.new(master, b"webhook-mac-v1", hashlib.sha256).digest()
+    return enc_key, mac_key
 
 
 def encrypt_webhook_secret(plaintext: str) -> str:
     """Encrypt a webhook signing secret for storage at rest."""
     if not plaintext:
         return ""
-    key = _get_encryption_key_bytes()
+    enc_key, mac_key = _get_encryption_subkeys()
     nonce = secrets.token_bytes(16)
     data = plaintext.encode("utf-8")
-    stream = _keystream(key, nonce, len(data))
+    stream = _keystream(enc_key, nonce, len(data))
     ciphertext = bytes(a ^ b for a, b in zip(data, stream))
-    mac = hmac.new(key, nonce + ciphertext, hashlib.sha256).digest()
+    mac = hmac.new(mac_key, nonce + ciphertext, hashlib.sha256).digest()
     token = base64.urlsafe_b64encode(nonce + ciphertext + mac).decode("ascii")
     return f"v1:{token}"
 
 
 def decrypt_webhook_secret(stored: str) -> str:
-    """Decrypt a stored webhook signing secret."""
-    if not stored:
+    """Decrypt a stored webhook signing secret. Rejects unprefixed plaintext."""
+    if not stored or not isinstance(stored, str):
         return ""
     if not stored.startswith("v1:"):
-        # Legacy plaintext fallback (should not occur for newly saved secrets)
-        return stored
+        logger.error("Rejected unencrypted or unrecognized webhook secret format")
+        return ""
     try:
-        key = _get_encryption_key_bytes()
+        enc_key, mac_key = _get_encryption_subkeys()
         raw = base64.urlsafe_b64decode(stored[3:].encode("ascii"))
         if len(raw) < 48:  # 16 nonce + 32 hmac
             return ""
         nonce = raw[:16]
         ciphertext = raw[16:-32]
         mac = raw[-32:]
-        expected_mac = hmac.new(key, nonce + ciphertext, hashlib.sha256).digest()
+        expected_mac = hmac.new(mac_key, nonce + ciphertext, hashlib.sha256).digest()
         if not hmac.compare_digest(mac, expected_mac):
             logger.error("Webhook secret integrity check failed")
             return ""
-        stream = _keystream(key, nonce, len(ciphertext))
+        stream = _keystream(enc_key, nonce, len(ciphertext))
         return bytes(a ^ b for a, b in zip(ciphertext, stream)).decode("utf-8")
     except Exception:
         logger.error("Failed to decrypt webhook secret")
@@ -106,8 +126,13 @@ def _is_public_ip(ip_str: str) -> bool:
     except ValueError:
         return False
 
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip.sixtofour is not None or ip.teredo is not None:
+            return False
+        elif ip in _NAT64_NETWORK or ip in _NAT64_LOCAL_NETWORK:
+            return False
 
     return bool(ip.is_global and not (
         ip.is_private
@@ -161,9 +186,12 @@ def validate_webhook_url(url: str, resolver=None):
         return False, "Webhook URL host is not allowed.", None
 
     try:
-        port = parsed.port or (443 if scheme == "https" else 80)
+        port = parsed.port if parsed.port is not None else (443 if scheme == "https" else 80)
     except ValueError:
         return False, "Webhook URL has an invalid port.", None
+
+    if port not in ALLOWED_WEBHOOK_PORTS:
+        return False, "Webhook URL port is not allowed (only 80 and 443 are permitted).", None
 
     # If hostname is an IP literal, validate it directly.
     try:
@@ -217,6 +245,13 @@ def sign_webhook_payload(secret: str, timestamp: str, raw_body: str) -> str:
     return f"sha256={digest}"
 
 
+def _format_host_header(hostname: str, scheme: str, port: int) -> str:
+    display_host = f"[{hostname}]" if ":" in hostname and not hostname.startswith("[") else hostname
+    if (scheme == "https" and port == 443) or (scheme == "http" and port == 80):
+        return display_host
+    return f"{display_host}:{port}"
+
+
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """HTTPSConnection that connects to a pinned IP while verifying TLS against hostname."""
 
@@ -232,7 +267,7 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
 
 
 def _send_pinned_request(pinned: dict, headers: dict, body_bytes: bytes):
-    """Send a single POST request to the validated pinned IP."""
+    """Send a single POST request to the validated pinned IP with bounded response reading."""
     target_ip = pinned["ips"][0]
     hostname = pinned["hostname"]
     port = pinned["port"]
@@ -245,14 +280,13 @@ def _send_pinned_request(pinned: dict, headers: dict, body_bytes: bytes):
         conn = http.client.HTTPConnection(target_ip, port, timeout=WEBHOOK_CONNECT_TIMEOUT)
 
     try:
-        host_header = hostname if (scheme == "https" and port == 443) or (scheme == "http" and port == 80) else f"{hostname}:{port}"
         req_headers = dict(headers)
-        req_headers["Host"] = host_header
+        req_headers["Host"] = _format_host_header(hostname, scheme, port)
         conn.request("POST", path, body=body_bytes, headers=req_headers)
         resp = conn.getresponse()
         location = resp.getheader("Location")
         status = resp.status
-        resp.read()
+        resp.read(WEBHOOK_MAX_RESPONSE_BYTES)
         return status, location
     finally:
         conn.close()
@@ -271,15 +305,19 @@ def deliver_webhook(url: str, secret: str, event: str, data: dict, resolver=None
     body_bytes = raw_body.encode("utf-8")
     send_fn = sender or _send_pinned_request
 
-    current_url = url
     for _attempt in range(WEBHOOK_MAX_RETRIES + 1):
         try:
             redirects = 0
-            target_url = current_url
+            target_url = url
+            prev_scheme = (urlsplit(target_url).scheme or "").lower()
             while True:
                 ok, err, pinned = validate_webhook_url(target_url, resolver=resolver)
                 if not ok:
                     logger.warning("Webhook delivery blocked by SSRF check: %s", err)
+                    return False
+
+                if prev_scheme == "https" and pinned["scheme"] == "http":
+                    logger.warning("Webhook redirect blocked: HTTPS to HTTP downgrade")
                     return False
 
                 status, location = send_fn(pinned, headers, body_bytes)
@@ -287,6 +325,7 @@ def deliver_webhook(url: str, secret: str, event: str, data: dict, resolver=None
                     if not location or redirects >= WEBHOOK_MAX_REDIRECTS:
                         logger.warning("Webhook redirect blocked or limit exceeded")
                         return False
+                    prev_scheme = pinned["scheme"]
                     target_url = urljoin(target_url, location)
                     redirects += 1
                     continue
@@ -297,6 +336,9 @@ def deliver_webhook(url: str, secret: str, event: str, data: dict, resolver=None
                     break  # Retry on server errors
                 logger.warning("Webhook endpoint returned non-success status: %s", status)
                 return False
+        except ssl.SSLError:
+            logger.warning("Webhook delivery aborted due to TLS/SSL error")
+            return False
         except Exception as exc:
             logger.warning("Webhook delivery attempt failed: %s", type(exc).__name__)
 
@@ -316,8 +358,19 @@ def _should_dedup(link_id, event_type: str, protection_level: int) -> bool:
             _DEDUP_CACHE.pop(k, None)
         if key in _DEDUP_CACHE:
             return True
+        # Cap cache size by evicting oldest entries
+        if len(_DEDUP_CACHE) >= _DEDUP_MAX_SIZE:
+            oldest_key = min(_DEDUP_CACHE, key=_DEDUP_CACHE.get)
+            _DEDUP_CACHE.pop(oldest_key, None)
         _DEDUP_CACHE[key] = now
         return False
+
+
+def _run_delivery_with_release(url, secret, event_type, data):
+    try:
+        deliver_webhook(url, secret, event_type, data)
+    finally:
+        _PENDING_SEM.release()
 
 
 def enqueue_ddos_webhook(url: str, secret: str, event_type: str, link_id, short_code: str, reason: str, protection_level: int, action: str) -> bool:
@@ -325,6 +378,9 @@ def enqueue_ddos_webhook(url: str, secret: str, event_type: str, link_id, short_
     if not url or not secret:
         return False
     if _should_dedup(link_id, event_type, protection_level):
+        return False
+    if not _PENDING_SEM.acquire(blocking=False):
+        logger.warning("Webhook queue full; dropping alert for link %s", link_id)
         return False
 
     data = {
@@ -335,8 +391,9 @@ def enqueue_ddos_webhook(url: str, secret: str, event_type: str, link_id, short_
         "action": action,
     }
     try:
-        _EXECUTOR.submit(deliver_webhook, url, secret, event_type, data)
+        _EXECUTOR.submit(_run_delivery_with_release, url, secret, event_type, data)
         return True
     except Exception:
+        _PENDING_SEM.release()
         logger.warning("Failed to enqueue webhook delivery task")
         return False
