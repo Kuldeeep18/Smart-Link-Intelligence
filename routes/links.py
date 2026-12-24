@@ -176,6 +176,78 @@ def detect_ua_referrer(user_agent: str) -> str:
     return ""
 
 
+def _resolve_referrer(user_agent: str) -> str:
+    """Resolve visit referrer from URL params, social app User-Agent, or HTTP Referer."""
+    # 1. Check URL parameters first (robust for mobile apps/PDFs)
+    referrer = (
+        request.args.get("ref")
+        or request.args.get("source")
+        or request.args.get("utm_source")
+    )
+
+    # 2. Check User-Agent for social media apps (they often strip HTTP Referer)
+    if not referrer:
+        referrer = detect_ua_referrer(user_agent)
+
+    # 3. Fallback to HTTP Referer header (normalize external domains, filter internal)
+    if not referrer:
+        http_referrer = request.headers.get("Referer", "")
+        if http_referrer:
+            try:
+                ref_domain = urlparse(http_referrer).netloc.lower()
+                current_domain = urlparse(request.host_url).netloc.lower()
+                if ref_domain and ref_domain != current_domain:
+                    if any(x in ref_domain for x in ("whatsapp.com", "wa.me", "chat.whatsapp.com")):
+                        referrer = "WhatsApp"
+                    elif any(x in ref_domain for x in ("facebook.com", "fb.com", "messenger.com", "fb.me", "m.facebook.com", "l.facebook.com", "lm.facebook.com")):
+                        referrer = "Facebook"
+                    elif any(x in ref_domain for x in ("instagram.com", "l.instagram.com")):
+                        referrer = "Instagram"
+                    elif any(x in ref_domain for x in ("t.co", "twitter.com", "x.com", "mobile.twitter.com")):
+                        referrer = "Twitter"
+                    elif any(x in ref_domain for x in ("linkedin.com", "lnkd.in")):
+                        referrer = "LinkedIn"
+                    elif any(x in ref_domain for x in ("youtube.com", "youtu.be", "m.youtube.com")):
+                        referrer = "YouTube"
+                    elif any(x in ref_domain for x in ("t.me", "telegram.me", "telegram.org")):
+                        referrer = "Telegram"
+                    elif any(x in ref_domain for x in ("google.com", "google.", "www.google.")):
+                        referrer = "Google"
+                    elif "mail.google.com" in ref_domain:
+                        referrer = "Gmail"
+                    else:
+                        referrer = http_referrer
+                else:
+                    referrer = "no referrer"
+            except (ValueError, AttributeError):
+                if http_referrer.startswith(("http://", "https://")):
+                    referrer = http_referrer
+                else:
+                    referrer = "no referrer"
+        else:
+            referrer = "no referrer"
+
+    return referrer[:500]  # Truncate for DB safety
+
+
+def _evaluate_and_persist_state(link, now, ddos_rules) -> str:
+    """Evaluate link state after a non-bot visit and persist transitions."""
+    if _link_is_paused(link):
+        return link["state"]
+
+    new_state = evaluate_state(link["id"], now, ddos_rules)
+    if new_state != link["state"]:
+        if new_state == "Inactive":
+            # Mark as auto-disabled so DDoS recovery works consistent with state
+            execute_db(
+                "UPDATE links SET state = ?, auto_disabled = 1, protection_level = 5, ddos_detected_at = ? WHERE id = ?",
+                [new_state, now.isoformat(), link["id"]],
+            )
+        else:
+            execute_db("UPDATE links SET state = ? WHERE id = ?", [new_state, link["id"]])
+    return new_state
+
+
 def parse_max_clicks(raw):
     """Return (value, error). Empty means no cap."""
     if raw is None or (isinstance(raw, str) and not raw.strip()):
@@ -665,66 +737,7 @@ def redirect_link(code):
     # Get ISP info
     isp_info = get_isp_info(ip_address)
     
-    # Get referrer (Smart Tracking)
-    # 1. Check URL parameters first (robust for mobile apps/PDFs)
-    referrer = (
-        request.args.get("ref") or 
-        request.args.get("source") or 
-        request.args.get("utm_source")
-    )
-    
-    # 2. Check User-Agent for social media apps (they often strip referrer)
-    # This takes priority over HTTP Referer to detect WhatsApp, Instagram, etc.
-    if not referrer:
-        referrer = detect_ua_referrer(user_agent)
-    
-    # 3. Check HTTP Referer header
-    if not referrer:
-        http_referrer = request.headers.get("Referer", "")
-        
-        if http_referrer:
-            from urllib.parse import urlparse
-            try:
-                ref_domain = urlparse(http_referrer).netloc.lower()
-                current_domain = urlparse(request.host_url).netloc.lower()
-                
-                # Check if it's an external referrer
-                if ref_domain and ref_domain != current_domain:
-                    # Check for known social media domains
-                    if any(x in ref_domain for x in ['whatsapp.com', 'wa.me', 'chat.whatsapp.com']):
-                        referrer = 'WhatsApp'
-                    elif any(x in ref_domain for x in ['facebook.com', 'fb.com', 'messenger.com', 'fb.me', 'm.facebook.com', 'l.facebook.com', 'lm.facebook.com']):
-                        referrer = 'Facebook'
-                    elif any(x in ref_domain for x in ['instagram.com', 'l.instagram.com']):
-                        referrer = 'Instagram'
-                    elif any(x in ref_domain for x in ['t.co', 'twitter.com', 'x.com', 'mobile.twitter.com']):
-                        referrer = 'Twitter'
-                    elif any(x in ref_domain for x in ['linkedin.com', 'lnkd.in']):
-                        referrer = 'LinkedIn'
-                    elif any(x in ref_domain for x in ['youtube.com', 'youtu.be', 'm.youtube.com']):
-                        referrer = 'YouTube'
-                    elif any(x in ref_domain for x in ['t.me', 'telegram.me', 'telegram.org']):
-                        referrer = 'Telegram'
-                    elif any(x in ref_domain for x in ['google.com', 'google.', 'www.google.']):
-                        referrer = 'Google'
-                    elif 'mail.google.com' in ref_domain:
-                        referrer = 'Gmail'
-                    else:
-                        # External referrer - use the full URL
-                        referrer = http_referrer
-                else:
-                    # Internal referrer (from your own dashboard) - mark as no referrer
-                    referrer = "no referrer"
-            except:
-                # If parsing fails, use the referrer as-is if it looks like a URL
-                if http_referrer.startswith(('http://', 'https://')):
-                    referrer = http_referrer
-                else:
-                    referrer = "no referrer"
-        else:
-            referrer = "no referrer"
-            
-    referrer = referrer[:500]  # Truncate for DB safety
+    referrer = _resolve_referrer(user_agent)
     
     now = utcnow()
 
@@ -795,16 +808,7 @@ def redirect_link(code):
             ],
         )
 
-        new_state = evaluate_state(link["id"], now, ddos_rules)
-        if new_state != link["state"]:
-            if new_state == "Inactive":
-                # Mark as auto-disabled so DDoS recovery works consistent with state
-                execute_db(
-                    "UPDATE links SET state = ?, auto_disabled = 1, protection_level = 5, ddos_detected_at = ? WHERE id = ?", 
-                    [new_state, now.isoformat(), link["id"]]
-                )
-            else:
-                execute_db("UPDATE links SET state = ? WHERE id = ?", [new_state, link["id"]])
+        new_state = _evaluate_and_persist_state(link, now, ddos_rules)
     else:
         # It's a bot/preview, just ensure state doesn't change
         new_state = link["state"]
@@ -1024,9 +1028,6 @@ def password_protected(code):
             password = request.form.get("password", "").strip()
             
             if password and password_hash and check_password_hash(password_hash, password):
-                # Password is correct, redirect directly to the link destination
-                flash("Password verified successfully!", "success")
-                
                 # Get the target URL based on behavior rules
                 sess_id = ensure_session()
                 user_agent = request.headers.get("User-Agent", "unknown")[:255]
@@ -1037,45 +1038,8 @@ def password_protected(code):
                 browser = parse_browser(user_agent)
                 os_name = parse_os(user_agent)
                 isp_info = get_isp_info(ip_address)
-                
-                # Get referrer (Smart Tracking) - same logic as redirect_link
-                # 1. Check URL parameters first
-                referrer = (
-                    request.args.get("ref") or 
-                    request.args.get("source") or 
-                    request.args.get("utm_source")
-                )
-                
-                # 2. Check User-Agent for social media apps
-                if not referrer:
-                    ua_lower = user_agent.lower()
-                    if 'whatsapp' in ua_lower:
-                        referrer = 'WhatsApp'
-                    elif 'instagram' in ua_lower:
-                        referrer = 'Instagram'
-                    elif any(x in ua_lower for x in ['fban', 'fbav']):
-                        referrer = 'Facebook'
-                
-                # 3. Fallback to HTTP Header (filter internal referrers)
-                if not referrer:
-                    http_referrer = request.headers.get("Referer", "no referrer")
-                    
-                    if http_referrer and http_referrer != 'no referrer':
-                        from urllib.parse import urlparse
-                        try:
-                            ref_domain = urlparse(http_referrer).netloc
-                            current_domain = urlparse(request.host_url).netloc
-                            
-                            if ref_domain and ref_domain != current_domain:
-                                referrer = http_referrer
-                            else:
-                                referrer = "no referrer"
-                        except:
-                            referrer = http_referrer
-                    else:
-                        referrer = "no referrer"
-                        
-                referrer = referrer[:500]
+
+                referrer = _resolve_referrer(user_agent)
                 now = utcnow()
                 ip_hash = hash_value(ip_address)
                 
@@ -1111,7 +1075,10 @@ def password_protected(code):
                 else:
                     print(f"DEBUG: Real User (Password)? UA='{user_agent}' -> LOGGING visit.")
 
-                if not is_bot:
+                if not is_bot and _link_is_paused(link):
+                    # Defensive: paused links are blocked earlier, never overwrite manual pause.
+                    new_state = link["state"]
+                elif not is_bot:
                     # Log the visit
                     execute_db(
                         """
@@ -1144,6 +1111,15 @@ def password_protected(code):
                             ip_address,
                         ],
                     )
+                    new_state = _evaluate_and_persist_state(link, now, ddos_rules)
+                else:
+                    new_state = link["state"]
+
+                if new_state == "Inactive":
+                    flash("Link became inactive due to decay or abnormal behavior", "warning")
+                    return redirect(url_for("main.index"))
+
+                flash("Password verified successfully!", "success")
                 
                 # Check if user wants to skip ads or if link owner has ad-free experience
                 skip_ads = request.args.get('direct', '').lower() == 'true'
