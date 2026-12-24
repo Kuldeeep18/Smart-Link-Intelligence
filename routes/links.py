@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import csv
+import html
 import hmac
 import io
 import secrets
@@ -875,6 +876,31 @@ def redirect_link(code):
     return redirect(url_for("links.show_ads", code=code, target=target_url))
 
 
+def _is_valid_http_url(url) -> bool:
+    """Return True if url is a well-formed http:// or https:// URL with a network location."""
+    if not isinstance(url, str) or not url or url.strip() != url:
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        return False
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
+def _get_allowed_link_targets(link) -> set:
+    """Return valid http(s) destination URLs configured on a link."""
+    allowed = set()
+    link_keys = link.keys() if hasattr(link, "keys") else ()
+    for field in ("primary_url", "returning_url", "cta_url"):
+        if field in link_keys:
+            value = link[field]
+            if _is_valid_http_url(value):
+                allowed.add(value)
+    return allowed
+
+
 @links_bp.route("/ads/<code>")
 def show_ads(code):
     """Show ads page before redirecting to target"""
@@ -895,6 +921,12 @@ def show_ads(code):
     paused_response = _link_paused_response(link)
     if paused_response is not None:
         return paused_response
+
+    # Prevent open redirects and reflected XSS by allowing only this link's
+    # configured http(s) destinations (#18).
+    if not _is_valid_http_url(target_url) or target_url not in _get_allowed_link_targets(link):
+        flash("Invalid redirect target", "danger")
+        return redirect(url_for("main.index"))
 
     # Get active ads
     ads_data = query_db(
@@ -2163,6 +2195,10 @@ def export_link_analytics_excel(code_id):
             [link["id"]],
         )
         
+        # Escape helper for HTML-formatted Excel export (#18)
+        def _esc(value):
+            return html.escape(str(value), quote=True)
+
         # Create Excel content using HTML table format
         html_content = f"""
         <html>
@@ -2178,8 +2214,8 @@ def export_link_analytics_excel(code_id):
         </head>
         <body>
             <div class="header">
-                <h2>Detailed Visitor Log - {link['code']}</h2>
-                <p>Original URL: {link['primary_url']}</p>
+                <h2>Detailed Visitor Log - {_esc(link['code'])}</h2>
+                <p>Original URL: {_esc(link['primary_url'])}</p>
                 <p>Generated on: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</p>
                 <p>Total Records: {len(visits)}</p>
             </div>
@@ -2207,13 +2243,13 @@ def export_link_analytics_excel(code_id):
             html_content += f"""
                 <tr>
                     <td class="center">{i}</td>
-                    <td>{str(v['ts'])[:19]}</td>
-                    <td>{str(v['ip_address'])}</td>
-                    <td>{str(v['country'])}</td>
-                    <td>{str(v['city'])}</td>
-                    <td>{str(v['browser'])}</td>
-                    <td>{provider}</td>
-                    <td>{coordinate}</td>
+                    <td>{_esc(str(v['ts'])[:19])}</td>
+                    <td>{_esc(v['ip_address'])}</td>
+                    <td>{_esc(v['country'])}</td>
+                    <td>{_esc(v['city'])}</td>
+                    <td>{_esc(v['browser'])}</td>
+                    <td>{_esc(provider)}</td>
+                    <td>{_esc(coordinate)}</td>
                 </tr>
             """
         
@@ -2229,15 +2265,16 @@ def export_link_analytics_excel(code_id):
         else:
             log_admin_activity("export_analytics", "link", link["id"], f"Exported detailed visitor log (Excel) for link: {code_id}")
 
+        safe_code = secure_filename(str(code_id)) or "export"
         return Response(
             html_content,
             mimetype="application/vnd.ms-excel",
             headers={
-                "Content-disposition": f"attachment; filename=visitor_log_{code_id}.xls",
+                "Content-disposition": f"attachment; filename=visitor_log_{safe_code}.xls",
                 "Content-Type": "application/vnd.ms-excel; charset=utf-8"
             }
         )
     except Exception as e:
         import traceback
         traceback.print_exc()
-        return f"Export Error: {str(e)}", 500
+        return f"Export Error: {html.escape(str(e), quote=True)}", 500
