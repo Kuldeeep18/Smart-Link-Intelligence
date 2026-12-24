@@ -32,12 +32,6 @@ class AnalyticsTrendsTests(unittest.TestCase):
         self.client = self.flask_app.test_client()
 
         conn = sqlite3.connect(self.db_path)
-        cols = {row[1] for row in conn.execute("PRAGMA table_info(links)").fetchall()}
-        if "security_profile_id" not in cols:
-            conn.execute("ALTER TABLE links ADD COLUMN security_profile_id INTEGER")
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS security_profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, profile_name TEXT NOT NULL, is_default INTEGER DEFAULT 0)"
-        )
         conn.execute(
             "INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)",
             ("alice", "alice@example.com", "hash"),

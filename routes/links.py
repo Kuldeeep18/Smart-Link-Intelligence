@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import csv
+import html
 import hmac
 import io
 import secrets
@@ -173,6 +174,78 @@ def detect_ua_referrer(user_agent: str) -> str:
     if "telegram" in ua_lower:
         return "Telegram"
     return ""
+
+
+def _resolve_referrer(user_agent: str) -> str:
+    """Resolve visit referrer from URL params, social app User-Agent, or HTTP Referer."""
+    # 1. Check URL parameters first (robust for mobile apps/PDFs)
+    referrer = (
+        request.args.get("ref")
+        or request.args.get("source")
+        or request.args.get("utm_source")
+    )
+
+    # 2. Check User-Agent for social media apps (they often strip HTTP Referer)
+    if not referrer:
+        referrer = detect_ua_referrer(user_agent)
+
+    # 3. Fallback to HTTP Referer header (normalize external domains, filter internal)
+    if not referrer:
+        http_referrer = request.headers.get("Referer", "")
+        if http_referrer:
+            try:
+                ref_domain = urlparse(http_referrer).netloc.lower()
+                current_domain = urlparse(request.host_url).netloc.lower()
+                if ref_domain and ref_domain != current_domain:
+                    if any(x in ref_domain for x in ("whatsapp.com", "wa.me", "chat.whatsapp.com")):
+                        referrer = "WhatsApp"
+                    elif any(x in ref_domain for x in ("facebook.com", "fb.com", "messenger.com", "fb.me", "m.facebook.com", "l.facebook.com", "lm.facebook.com")):
+                        referrer = "Facebook"
+                    elif any(x in ref_domain for x in ("instagram.com", "l.instagram.com")):
+                        referrer = "Instagram"
+                    elif any(x in ref_domain for x in ("t.co", "twitter.com", "x.com", "mobile.twitter.com")):
+                        referrer = "Twitter"
+                    elif any(x in ref_domain for x in ("linkedin.com", "lnkd.in")):
+                        referrer = "LinkedIn"
+                    elif any(x in ref_domain for x in ("youtube.com", "youtu.be", "m.youtube.com")):
+                        referrer = "YouTube"
+                    elif any(x in ref_domain for x in ("t.me", "telegram.me", "telegram.org")):
+                        referrer = "Telegram"
+                    elif any(x in ref_domain for x in ("google.com", "google.", "www.google.")):
+                        referrer = "Google"
+                    elif "mail.google.com" in ref_domain:
+                        referrer = "Gmail"
+                    else:
+                        referrer = http_referrer
+                else:
+                    referrer = "no referrer"
+            except (ValueError, AttributeError):
+                if http_referrer.startswith(("http://", "https://")):
+                    referrer = http_referrer
+                else:
+                    referrer = "no referrer"
+        else:
+            referrer = "no referrer"
+
+    return referrer[:500]  # Truncate for DB safety
+
+
+def _evaluate_and_persist_state(link, now, ddos_rules) -> str:
+    """Evaluate link state after a non-bot visit and persist transitions."""
+    if _link_is_paused(link):
+        return link["state"]
+
+    new_state = evaluate_state(link["id"], now, ddos_rules)
+    if new_state != link["state"]:
+        if new_state == "Inactive":
+            # Mark as auto-disabled so DDoS recovery works consistent with state
+            execute_db(
+                "UPDATE links SET state = ?, auto_disabled = 1, protection_level = 5, ddos_detected_at = ? WHERE id = ?",
+                [new_state, now.isoformat(), link["id"]],
+            )
+        else:
+            execute_db("UPDATE links SET state = ? WHERE id = ?", [new_state, link["id"]])
+    return new_state
 
 
 def parse_max_clicks(raw):
@@ -672,66 +745,7 @@ def redirect_link(code):
     # Get ISP info
     isp_info = get_isp_info(ip_address)
     
-    # Get referrer (Smart Tracking)
-    # 1. Check URL parameters first (robust for mobile apps/PDFs)
-    referrer = (
-        request.args.get("ref") or 
-        request.args.get("source") or 
-        request.args.get("utm_source")
-    )
-    
-    # 2. Check User-Agent for social media apps (they often strip referrer)
-    # This takes priority over HTTP Referer to detect WhatsApp, Instagram, etc.
-    if not referrer:
-        referrer = detect_ua_referrer(user_agent)
-    
-    # 3. Check HTTP Referer header
-    if not referrer:
-        http_referrer = request.headers.get("Referer", "")
-        
-        if http_referrer:
-            from urllib.parse import urlparse
-            try:
-                ref_domain = urlparse(http_referrer).netloc.lower()
-                current_domain = urlparse(request.host_url).netloc.lower()
-                
-                # Check if it's an external referrer
-                if ref_domain and ref_domain != current_domain:
-                    # Check for known social media domains
-                    if any(x in ref_domain for x in ['whatsapp.com', 'wa.me', 'chat.whatsapp.com']):
-                        referrer = 'WhatsApp'
-                    elif any(x in ref_domain for x in ['facebook.com', 'fb.com', 'messenger.com', 'fb.me', 'm.facebook.com', 'l.facebook.com', 'lm.facebook.com']):
-                        referrer = 'Facebook'
-                    elif any(x in ref_domain for x in ['instagram.com', 'l.instagram.com']):
-                        referrer = 'Instagram'
-                    elif any(x in ref_domain for x in ['t.co', 'twitter.com', 'x.com', 'mobile.twitter.com']):
-                        referrer = 'Twitter'
-                    elif any(x in ref_domain for x in ['linkedin.com', 'lnkd.in']):
-                        referrer = 'LinkedIn'
-                    elif any(x in ref_domain for x in ['youtube.com', 'youtu.be', 'm.youtube.com']):
-                        referrer = 'YouTube'
-                    elif any(x in ref_domain for x in ['t.me', 'telegram.me', 'telegram.org']):
-                        referrer = 'Telegram'
-                    elif any(x in ref_domain for x in ['google.com', 'google.', 'www.google.']):
-                        referrer = 'Google'
-                    elif 'mail.google.com' in ref_domain:
-                        referrer = 'Gmail'
-                    else:
-                        # External referrer - use the full URL
-                        referrer = http_referrer
-                else:
-                    # Internal referrer (from your own dashboard) - mark as no referrer
-                    referrer = "no referrer"
-            except:
-                # If parsing fails, use the referrer as-is if it looks like a URL
-                if http_referrer.startswith(('http://', 'https://')):
-                    referrer = http_referrer
-                else:
-                    referrer = "no referrer"
-        else:
-            referrer = "no referrer"
-            
-    referrer = referrer[:500]  # Truncate for DB safety
+    referrer = _resolve_referrer(user_agent)
     
     now = utcnow()
 
@@ -802,16 +816,7 @@ def redirect_link(code):
             ],
         )
 
-        new_state = evaluate_state(link["id"], now, ddos_rules)
-        if new_state != link["state"]:
-            if new_state == "Inactive":
-                # Mark as auto-disabled so DDoS recovery works consistent with state
-                execute_db(
-                    "UPDATE links SET state = ?, auto_disabled = 1, protection_level = 5, ddos_detected_at = ? WHERE id = ?", 
-                    [new_state, now.isoformat(), link["id"]]
-                )
-            else:
-                execute_db("UPDATE links SET state = ? WHERE id = ?", [new_state, link["id"]])
+        new_state = _evaluate_and_persist_state(link, now, ddos_rules)
     else:
         # It's a bot/preview, just ensure state doesn't change
         new_state = link["state"]
@@ -883,6 +888,31 @@ def redirect_link(code):
     return redirect(url_for("links.show_ads", code=code, target=target_url))
 
 
+def _is_valid_http_url(url) -> bool:
+    """Return True if url is a well-formed http:// or https:// URL with a network location."""
+    if not isinstance(url, str) or not url or url.strip() != url:
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        return False
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
+def _get_allowed_link_targets(link) -> set:
+    """Return valid http(s) destination URLs configured on a link."""
+    allowed = set()
+    link_keys = link.keys() if hasattr(link, "keys") else ()
+    for field in ("primary_url", "returning_url", "cta_url"):
+        if field in link_keys:
+            value = link[field]
+            if _is_valid_http_url(value):
+                allowed.add(value)
+    return allowed
+
+
 @links_bp.route("/ads/<code>")
 def show_ads(code):
     """Show ads page before redirecting to target"""
@@ -903,6 +933,12 @@ def show_ads(code):
     paused_response = _link_paused_response(link)
     if paused_response is not None:
         return paused_response
+
+    # Prevent open redirects and reflected XSS by allowing only this link's
+    # configured http(s) destinations (#18).
+    if not _is_valid_http_url(target_url) or target_url not in _get_allowed_link_targets(link):
+        flash("Invalid redirect target", "danger")
+        return redirect(url_for("main.index"))
 
     # Get active ads
     ads_data = query_db(
@@ -1000,9 +1036,6 @@ def password_protected(code):
             password = request.form.get("password", "").strip()
             
             if password and password_hash and check_password_hash(password_hash, password):
-                # Password is correct, redirect directly to the link destination
-                flash("Password verified successfully!", "success")
-                
                 # Get the target URL based on behavior rules
                 sess_id = ensure_session()
                 user_agent = request.headers.get("User-Agent", "unknown")[:255]
@@ -1013,45 +1046,8 @@ def password_protected(code):
                 browser = parse_browser(user_agent)
                 os_name = parse_os(user_agent)
                 isp_info = get_isp_info(ip_address)
-                
-                # Get referrer (Smart Tracking) - same logic as redirect_link
-                # 1. Check URL parameters first
-                referrer = (
-                    request.args.get("ref") or 
-                    request.args.get("source") or 
-                    request.args.get("utm_source")
-                )
-                
-                # 2. Check User-Agent for social media apps
-                if not referrer:
-                    ua_lower = user_agent.lower()
-                    if 'whatsapp' in ua_lower:
-                        referrer = 'WhatsApp'
-                    elif 'instagram' in ua_lower:
-                        referrer = 'Instagram'
-                    elif any(x in ua_lower for x in ['fban', 'fbav']):
-                        referrer = 'Facebook'
-                
-                # 3. Fallback to HTTP Header (filter internal referrers)
-                if not referrer:
-                    http_referrer = request.headers.get("Referer", "no referrer")
-                    
-                    if http_referrer and http_referrer != 'no referrer':
-                        from urllib.parse import urlparse
-                        try:
-                            ref_domain = urlparse(http_referrer).netloc
-                            current_domain = urlparse(request.host_url).netloc
-                            
-                            if ref_domain and ref_domain != current_domain:
-                                referrer = http_referrer
-                            else:
-                                referrer = "no referrer"
-                        except:
-                            referrer = http_referrer
-                    else:
-                        referrer = "no referrer"
-                        
-                referrer = referrer[:500]
+
+                referrer = _resolve_referrer(user_agent)
                 now = utcnow()
                 ip_hash = hash_value(ip_address)
                 
@@ -1087,7 +1083,10 @@ def password_protected(code):
                 else:
                     print(f"DEBUG: Real User (Password)? UA='{user_agent}' -> LOGGING visit.")
 
-                if not is_bot:
+                if not is_bot and _link_is_paused(link):
+                    # Defensive: paused links are blocked earlier, never overwrite manual pause.
+                    new_state = link["state"]
+                elif not is_bot:
                     # Log the visit
                     execute_db(
                         """
@@ -1120,6 +1119,15 @@ def password_protected(code):
                             ip_address,
                         ],
                     )
+                    new_state = _evaluate_and_persist_state(link, now, ddos_rules)
+                else:
+                    new_state = link["state"]
+
+                if new_state == "Inactive":
+                    flash("Link became inactive due to decay or abnormal behavior", "warning")
+                    return redirect(url_for("main.index"))
+
+                flash("Password verified successfully!", "success")
                 
                 # Check if user wants to skip ads or if link owner has ad-free experience
                 skip_ads = request.args.get('direct', '').lower() == 'true'
@@ -2027,7 +2035,14 @@ def analytics_overview():
 @links_bp.route("/links/<code_id>/csv")
 @login_or_admin_required
 def export_csv(code_id):
-    """Export link analytics as CSV"""
+    """Export link analytics as CSV.
+
+    Hourly click counts default to UTC (``Hourly (UTC)``) so they match the
+    ``hourly_data`` series built by ``analytics()``. Pass ``?tz=visitor`` to
+    bucket visits in each visitor's stored timezone (``Hourly (Visitor Local Time)``)
+    or pass a valid IANA zone name like ``?tz=Asia/Kolkata``; invalid values
+    safely fall back to UTC.
+    """
     link = query_db("SELECT * FROM links WHERE code = ?", [code_id], one=True)
 
     if not link or not _can_view_link_analytics(link):
@@ -2102,24 +2117,50 @@ def export_csv(code_id):
         [link["id"]] + retention_params,
     )
     
-    # 4. Hourly distribution using visitor's local timezone
-    hourly_raw = query_db("SELECT ts, timezone FROM visits WHERE link_id = ?", [link["id"]])
-    from zoneinfo import ZoneInfo
-    local_hours = []
+    # 4. Hourly distribution (defaults to UTC to match analytics(); optional ?tz= override)
+    hourly_raw = query_db(
+        "SELECT ts, timezone FROM visits WHERE link_id = ?" + retention_clause,
+        [link["id"]] + retention_params,
+    )
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    tz_param = (request.args.get("tz") or "").strip()
+    target_tz = timezone.utc
+    use_visitor_tz = False
+    hourly_label = "Hourly (UTC)"
+
+    if tz_param.lower() == "visitor":
+        use_visitor_tz = True
+        hourly_label = "Hourly (Visitor Local Time)"
+    elif tz_param and tz_param.upper() != "UTC":
+        try:
+            target_tz = ZoneInfo(tz_param)
+            hourly_label = f"Hourly ({tz_param})"
+        except (ZoneInfoNotFoundError, ValueError):
+            target_tz = timezone.utc
+            hourly_label = "Hourly (UTC)"
+
+    bucketed_hours = []
     for row in hourly_raw:
         try:
-            dt_utc = datetime.fromisoformat(row["ts"]).replace(tzinfo=timezone.utc)
-            tz_name = row["timezone"] or "UTC"
-            try:
-                visitor_tz = ZoneInfo(tz_name)
-            except:
-                visitor_tz = timezone.utc
-            
-            dt_local = dt_utc.astimezone(visitor_tz)
-            local_hours.append(dt_local.hour)
-        except: 
+            ts_str = row["ts"]
+            if isinstance(ts_str, str) and ts_str.endswith("Z"):
+                ts_str = ts_str[:-1] + "+00:00"
+            dt = datetime.fromisoformat(ts_str)
+            dt_utc = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+            if use_visitor_tz:
+                tz_name = row["timezone"] or "UTC"
+                try:
+                    row_tz = ZoneInfo(tz_name)
+                except (ZoneInfoNotFoundError, ValueError):
+                    row_tz = timezone.utc
+            else:
+                row_tz = target_tz
+
+            bucketed_hours.append(dt_utc.astimezone(row_tz).hour)
+        except (TypeError, ValueError):
             pass
-    hour_counts = Counter(local_hours)
+    hour_counts = Counter(bucketed_hours)
 
     # Build CSV
     output = io.StringIO()
@@ -2156,8 +2197,8 @@ def export_csv(code_id):
         writer.writerow(['Device', sanitize_csv_cell(d['device']), d['count']])
         
     # Hourly
-    for h, c in hour_counts.items():
-        writer.writerow(['Hourly', f"{h}:00", c])
+    for h in sorted(hour_counts):
+        writer.writerow([hourly_label, f"{h}:00", hour_counts[h]])
 
     # Track CSV export activity
     if g.user:
@@ -2198,6 +2239,10 @@ def export_link_analytics_excel(code_id):
             [link["id"]] + retention_params,
         )
         
+        # Escape helper for HTML-formatted Excel export (#18)
+        def _esc(value):
+            return html.escape(str(value), quote=True)
+
         # Create Excel content using HTML table format
         html_content = f"""
         <html>
@@ -2213,8 +2258,8 @@ def export_link_analytics_excel(code_id):
         </head>
         <body>
             <div class="header">
-                <h2>Detailed Visitor Log - {link['code']}</h2>
-                <p>Original URL: {link['primary_url']}</p>
+                <h2>Detailed Visitor Log - {_esc(link['code'])}</h2>
+                <p>Original URL: {_esc(link['primary_url'])}</p>
                 <p>Generated on: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</p>
                 <p>Total Records: {len(visits)}</p>
             </div>
@@ -2242,13 +2287,13 @@ def export_link_analytics_excel(code_id):
             html_content += f"""
                 <tr>
                     <td class="center">{i}</td>
-                    <td>{str(v['ts'])[:19]}</td>
-                    <td>{str(v['ip_address'])}</td>
-                    <td>{str(v['country'])}</td>
-                    <td>{str(v['city'])}</td>
-                    <td>{str(v['browser'])}</td>
-                    <td>{provider}</td>
-                    <td>{coordinate}</td>
+                    <td>{_esc(str(v['ts'])[:19])}</td>
+                    <td>{_esc(v['ip_address'])}</td>
+                    <td>{_esc(v['country'])}</td>
+                    <td>{_esc(v['city'])}</td>
+                    <td>{_esc(v['browser'])}</td>
+                    <td>{_esc(provider)}</td>
+                    <td>{_esc(coordinate)}</td>
                 </tr>
             """
         
@@ -2264,15 +2309,16 @@ def export_link_analytics_excel(code_id):
         else:
             log_admin_activity("export_analytics", "link", link["id"], f"Exported detailed visitor log (Excel) for link: {code_id}")
 
+        safe_code = secure_filename(str(code_id)) or "export"
         return Response(
             html_content,
             mimetype="application/vnd.ms-excel",
             headers={
-                "Content-disposition": f"attachment; filename=visitor_log_{code_id}.xls",
+                "Content-disposition": f"attachment; filename=visitor_log_{safe_code}.xls",
                 "Content-Type": "application/vnd.ms-excel; charset=utf-8"
             }
         )
     except Exception as e:
         import traceback
         traceback.print_exc()
-        return f"Export Error: {str(e)}", 500
+        return f"Export Error: {html.escape(str(e), quote=True)}", 500

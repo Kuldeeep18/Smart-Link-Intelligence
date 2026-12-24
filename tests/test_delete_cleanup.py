@@ -155,9 +155,6 @@ class DeleteCleanupTests(unittest.TestCase):
 
         conn = sqlite3.connect(self.db_path)
         conn.execute(
-            "CREATE TABLE IF NOT EXISTS security_profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, profile_name TEXT NOT NULL)"
-        )
-        conn.execute(
             "INSERT INTO security_profiles (user_id, profile_name) VALUES (?, ?)",
             (self.user_id, "Strict"),
         )
