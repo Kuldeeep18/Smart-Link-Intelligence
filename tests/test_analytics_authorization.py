@@ -23,8 +23,6 @@ class AnalyticsAuthorizationTests(unittest.TestCase):
         database.ensure_db()
         with sqlite3.connect(db_path) as db:
             db.executescript("""
-                ALTER TABLE links ADD COLUMN security_profile_id INTEGER;
-                CREATE TABLE security_profiles (user_id INTEGER, is_default INT);
                 INSERT INTO users (id, username, password_hash)
                     VALUES (1, 'owner', 'test'), (2, 'other', 'test');
                 INSERT INTO links (id, user_id, code, primary_url, created_at)
