@@ -20,7 +20,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from decorators import login_required, login_or_admin_required
 from database import query_db, execute_db, get_user_preferences, visit_retention_clause
-from config import DATABASE, MEMBERSHIP_TIERS, RETURNING_WINDOW_HOURS, MULTI_CLICK_THRESHOLD, UPLOAD_FOLDER, ALLOWED_EXTENSIONS
+from config import ADMIN_SESSION_KEY, DATABASE, MEMBERSHIP_TIERS, RETURNING_WINDOW_HOURS, MULTI_CLICK_THRESHOLD, UPLOAD_FOLDER, ALLOWED_EXTENSIONS
 from utils import (
     generate_code, utcnow, get_link_password_hash, ensure_session, 
     get_client_ip, hash_value, detect_region, detect_device, 
@@ -1521,7 +1521,7 @@ def _compute_week_trend(current_count, previous_count):
 def _can_view_link_analytics(link):
     """Allow link owners and authenticated administrators to view analytics."""
     user = g.get("user")
-    return bool(session.get("admin_uid") or (user and link["user_id"] == user["id"]))
+    return bool(session.get(ADMIN_SESSION_KEY) or (user and link["user_id"] == user["id"]))
 
 
 @links_bp.route("/links/<code>")
@@ -1531,7 +1531,7 @@ def analytics(code):
     # Import here to avoid circular imports
     from admin_panel import track_user_activity, log_admin_activity
     
-    is_admin = bool(session.get("admin_uid"))
+    is_admin = bool(session.get(ADMIN_SESSION_KEY))
     try:
         link = query_db("SELECT * FROM links WHERE code = ?", [code], one=True)
         if not link or not _can_view_link_analytics(link):

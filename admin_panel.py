@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from functools import wraps
 from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, Response, g, current_app
 from werkzeug.security import check_password_hash, generate_password_hash
-from config import DATABASE
+from config import ADMIN_SESSION_KEY, DATABASE
 from utils import escape_like_pattern, sanitize_csv_cell
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
@@ -53,7 +53,6 @@ admin_bp.add_app_template_filter(get_activity_badge_color, 'get_activity_badge_c
 admin_bp.add_app_template_filter(get_activity_icon, 'get_activity_icon')
 
 # Admin configuration
-ADMIN_SESSION_KEY = "admin_uid"
 ADMIN_PASSWORD_HASH = generate_password_hash("admin123")  # Change this in production
 AD_REVENUE_RATES = {
     "large": 0.05,  # $0.05 per large ad impression

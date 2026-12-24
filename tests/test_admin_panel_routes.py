@@ -78,7 +78,7 @@ class AdminTestCase(unittest.TestCase):
 
     def login_admin(self):
         with self.client.session_transaction() as sess:
-            sess[admin_panel.ADMIN_SESSION_KEY] = True
+            sess[config.ADMIN_SESSION_KEY] = True
 
     def login_user(self, client, user_id):
         with client.session_transaction() as sess:
@@ -171,6 +171,20 @@ class MaintenanceTests(AdminTestCase):
         self.login_admin()
         self.set_mode(True)
         self.assertEqual(self.client.get("/").status_code, 200)
+
+    def test_only_admin_can_open_link_analytics_during_maintenance(self):
+        self.insert(
+            "INSERT INTO links (user_id, code, primary_url, created_at) VALUES (?, ?, ?, ?)",
+            self.alice, "abc123", "https://example.org", "2026-01-01")
+        self.login_admin()
+        self.set_mode(True)
+        owner = self.app.test_client()
+        self.login_user(owner, self.alice)
+
+        self.assertEqual(self.client.get("/links/abc123").status_code, 200)
+        response = owner.get("/links/abc123")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/maintenance", response.location)
 
 
 class BroadcastTests(AdminTestCase):

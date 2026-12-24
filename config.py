@@ -35,6 +35,7 @@ DATABASE = os.environ.get(
 # Session Configuration
 SESSION_COOKIE_NAME = "smartlink_session"
 USER_SESSION_KEY = "uid"
+ADMIN_SESSION_KEY = "admin_uid"
 
 # Link Behavior Configuration
 RETURNING_WINDOW_HOURS = 48

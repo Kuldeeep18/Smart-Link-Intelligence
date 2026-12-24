@@ -8,7 +8,7 @@ import os
 import secrets
 import sys
 from flask import Flask, abort, current_app, g, jsonify, render_template, request, session
-from config import DATABASE, FLASK_CONFIG, USER_SESSION_KEY, validate_secret_key
+from config import ADMIN_SESSION_KEY, DATABASE, FLASK_CONFIG, USER_SESSION_KEY, validate_secret_key
 from database import ensure_db, close_db, query_db
 from ddos_protection import DDoSProtection
 from rate_limiter import AuthRateLimiter
@@ -148,7 +148,7 @@ def _before_request():
         maintenance_setting = query_db("SELECT setting_value FROM system_settings WHERE setting_key = 'maintenance_mode'", one=True)
         if maintenance_setting and maintenance_setting['setting_value'] == '1':
             # Direct check for admin session
-            is_admin = bool(session.get('admin_uid'))
+            is_admin = bool(session.get(ADMIN_SESSION_KEY))
             
             # Exemptions:
             # 1. Static files (css, js, images)
