@@ -744,59 +744,109 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    function sanitizeCsvCell(value) {
+        if (typeof value !== 'string' || !value.trim()) {
+            return value;
+        }
+        const trimmed = value.replace(/^[ \t\r\n]+/, '');
+        if (
+            value[0] === '\t' ||
+            value[0] === '\r' ||
+            (trimmed && ['=', '+', '-', '@'].includes(trimmed[0]))
+        ) {
+            return "'" + value;
+        }
+        return value;
+    }
+
+    function escapeCsvField(value) {
+        const safe = sanitizeCsvCell(value === null || value === undefined ? '' : value);
+        const text = String(safe);
+        if (/[",\r\n]/.test(text)) {
+            return `"${text.replace(/"/g, '""')}"`;
+        }
+        return text;
+    }
+
     // Export to CSV Function
     window.exportToCSV = function () {
         if (!data) return;
 
-        let csvContent = "data:text/csv;charset=utf-8,";
-        csvContent += "Category,Key,Value\n";
+        const intent = data.intent || {};
+        const quality = data.quality || {};
+        const totalClicks = (intent.curious || 0) + (intent.interested || 0) + (intent.engaged || 0);
 
-        // Add Summary Stats
-        csvContent += `Summary,Total Clicks,${(data.intent.curious + data.intent.interested + data.intent.engaged) || 0}\n`;
-        csvContent += `Summary,Human Traffic,${data.quality.human || 0}\n`;
-        csvContent += `Summary,Suspicious Activity,${data.quality.suspicious || 0}\n`;
+        const rows = [
+            ['Category', 'Key', 'Value'],
+            ['Summary', 'Total Clicks', totalClicks],
+            ['Summary', 'Human Traffic', quality.human || 0],
+            ['Summary', 'Suspicious Activity', quality.suspicious || 0],
+        ];
 
-        // Add Regional Data (Continents)
-        if (data.region) {
+        // Regional data (Continents)
+        if (Array.isArray(data.region)) {
             data.region.forEach(r => {
-                csvContent += `Continent,${r.location},${r.count}\n`;
+                rows.push(['Continent', r.location, r.count]);
             });
         }
 
-        // Add Device Data
-        if (data.device) {
+        // Country data
+        if (Array.isArray(data.country)) {
+            data.country.forEach(c => {
+                rows.push(['Country', c.country, c.count]);
+            });
+        }
+
+        // City data
+        if (Array.isArray(data.cities)) {
+            data.cities.forEach(c => {
+                const cityLabel = c.country ? `${c.city}, ${c.country}` : c.city;
+                rows.push(['City', cityLabel, c.count]);
+            });
+        }
+
+        // Device data
+        if (Array.isArray(data.device)) {
             data.device.forEach(d => {
-                csvContent += `Device,${d.device},${d.count}\n`;
+                rows.push(['Device', d.device, d.count]);
             });
         }
 
-        // Add ISP Data
-        if (data.isp) {
+        // ISP data
+        if (Array.isArray(data.isp)) {
             data.isp.forEach(i => {
-                csvContent += `ISP,${i.provider},${i.count}\n`;
+                rows.push(['ISP', i.provider, i.count]);
             });
         }
 
-        // Add Hourly Data
-        if (data.hourly) {
+        // Hourly data (analytics() emits raw UTC hours)
+        if (Array.isArray(data.hourly)) {
             data.hourly.forEach(h => {
-                csvContent += `Hourly Click Pattern,${h.hour}:00,${h.count}\n`;
+                rows.push(['Hourly (UTC)', `${h.hour}:00`, h.count]);
             });
         }
 
-        // Add Daily Data
-        if (data.daily) {
+        // Daily data
+        if (Array.isArray(data.daily)) {
             data.daily.forEach(d => {
-                csvContent += `Daily Pattern,${d.day},${d.count}\n`;
+                rows.push(['Daily Pattern', d.day, d.count]);
             });
         }
 
-        const encodedUri = encodeURI(csvContent);
-        const link = document.createElement("a");
-        link.setAttribute("href", encodedUri);
-        link.setAttribute("download", "analytics_report.csv");
+        const csvContent = rows
+            .map(row => row.map(escapeCsvField).join(','))
+            .join('\r\n');
+        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.setAttribute('href', url);
+        link.setAttribute('download', 'analytics_report.csv');
         document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+        try {
+            link.click();
+        } finally {
+            document.body.removeChild(link);
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
     };
 });
