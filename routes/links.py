@@ -19,7 +19,7 @@ from flask import Blueprint, current_app, render_template, request, redirect, ur
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from decorators import login_required, login_or_admin_required
-from database import query_db, execute_db
+from database import query_db, execute_db, get_user_preferences, visit_retention_clause
 from config import DATABASE, MEMBERSHIP_TIERS, RETURNING_WINDOW_HOURS, MULTI_CLICK_THRESHOLD, UPLOAD_FOLDER, ALLOWED_EXTENSIONS
 from utils import (
     generate_code, utcnow, get_link_password_hash, ensure_session, 
@@ -296,8 +296,11 @@ def create():
     else:
         expires_at = None
 
+    preferences = get_user_preferences(g.user["id"])
+
     # Enforce Feature Restrictions for Free Users
-    requested_rule = data.get("behavior_rule", "standard")
+    requested_rule = data.get("behavior_rule") or preferences["default_behavior"]
+    data["behavior_rule"] = requested_rule
     if user_tier == "free" and requested_rule in ["progression", "password_protected"]:
         data["behavior_rule"] = "standard"
         data["returning_url"] = ""
@@ -312,6 +315,11 @@ def create():
     max_clicks, max_clicks_error = parse_max_clicks(data.get("max_clicks"))
     if max_clicks_error:
         flash(max_clicks_error, "danger")
+        return redirect(url_for("main.index"))
+
+    if not preferences["auto_generate_codes"] and not data.get("code"):
+        flash("Custom alias is required because auto-generate link codes "
+              "is turned off in your preferences", "danger")
         return redirect(url_for("main.index"))
 
     code = data.get("code") or generate_code()
@@ -1529,6 +1537,10 @@ def analytics(code):
         if not link or not _can_view_link_analytics(link):
             return "Link not found", 404
 
+        retention_clause, retention_params = visit_retention_clause(
+            link["user_id"]
+        )
+
         if g.get("user"):
             track_user_activity(g.user["id"], "view_analytics", f"Viewed analytics for link: {code}")
         elif is_admin:
@@ -1567,11 +1579,11 @@ def analytics(code):
                    country, city, latitude, longitude, timezone, browser, os,
                    isp, hostname, org, referrer, user_agent, ip_hash, ip_address
             FROM visits
-            WHERE link_id = ?
+            WHERE link_id = ?{retention_clause}
             ORDER BY ts DESC
             LIMIT 200
-            """,
-            [link["id"]],
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params,
         )
 
         # Recalculate behavior classifications with custom rules
@@ -1591,8 +1603,8 @@ def analytics(code):
         # counters for the displayed rows, including their older visits.
         visits_raw = query_db(
             "SELECT ts, session_id, ip_hash, is_suspicious FROM visits "
-            "WHERE link_id = ? ORDER BY ts ASC",
-            [link["id"]],
+            "WHERE link_id = ?" + retention_clause + " ORDER BY ts ASC",
+            [link["id"]] + retention_params,
         )
         displayed = {visit["session_id"] for visit in visits}
         session_counts = Counter()
@@ -1650,11 +1662,11 @@ def analytics(code):
                 ip_hash,
                 COUNT(*) as total_visits,
                 SUM(CASE WHEN ts >= datetime('now', '-' || ? || ' hours') THEN 1 ELSE 0 END) as recent_visits
-            FROM visits 
-            WHERE link_id = ? 
+            FROM visits
+            WHERE link_id = ?{retention_clause}
             GROUP BY ip_hash
-            """,
-            [returning_window_hours if behavior_rule else RETURNING_WINDOW_HOURS, link["id"]]
+            """.format(retention_clause=retention_clause),
+            [returning_window_hours if behavior_rule else RETURNING_WINDOW_HOURS, link["id"]] + retention_params
         )
 
         curious_users = 0
@@ -1719,11 +1731,12 @@ def analytics(code):
                 END as location,
                 COUNT(*) as count
             FROM visits
-            WHERE link_id = ? AND (country IS NOT NULL OR region IS NOT NULL)
+            WHERE link_id = ?{retention_clause}
+              AND (country IS NOT NULL OR region IS NOT NULL)
             GROUP BY location
             ORDER BY count DESC
-            """,
-            [link["id"]],
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params,
         )
         
         # Group countries into continents
@@ -1744,13 +1757,14 @@ def analytics(code):
         city_data = query_db(
             """
             SELECT city, country, COUNT(*) as count 
-            FROM visits 
-            WHERE link_id = ? AND city IS NOT NULL AND city != 'Unknown'
+            FROM visits
+            WHERE link_id = ?{retention_clause}
+              AND city IS NOT NULL AND city != 'Unknown'
             GROUP BY city, country
             ORDER BY count DESC
             LIMIT 20
-            """, 
-            [link["id"]]
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params
         )
 
         # Get ISP distribution - using COUNT(*) for total clicks
@@ -1758,10 +1772,10 @@ def analytics(code):
             """
             SELECT isp, COUNT(*) as count
             FROM visits
-            WHERE link_id = ?
+            WHERE link_id = ?{retention_clause}
             GROUP BY isp
-            """,
-            [link["id"]]
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params
         )
         
         normalized_isp_counts = {}
@@ -1781,10 +1795,10 @@ def analytics(code):
             """
             SELECT device, COUNT(*) as count
             FROM visits
-            WHERE link_id = ? AND device IS NOT NULL
+            WHERE link_id = ?{retention_clause} AND device IS NOT NULL
             GROUP BY device
-            """,
-            [link["id"]],
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params,
         )
 
 
@@ -1805,7 +1819,9 @@ def analytics(code):
         else:
             weekend_insight = "Gathering engagement pattern data..."
 
-        trust = trust_score(link["id"])
+        trust = trust_score(
+            link["id"], retention_params[0] if retention_params else None
+        )
         
         attention = attention_decay(visits_raw)
 
@@ -1814,11 +1830,12 @@ def analytics(code):
             """
             SELECT country, COUNT(*) as count
             FROM visits
-            WHERE link_id = ? AND country IS NOT NULL AND country != 'Unknown'
+            WHERE link_id = ?{retention_clause}
+              AND country IS NOT NULL AND country != 'Unknown'
             GROUP BY country
             ORDER BY count DESC
-            """,
-            [link["id"]],
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params,
         )
         # Create a simple list of dicts {country: "USA", count: 10}
         country_data = [{'country': row['country'], 'count': row['count']} for row in country_data_raw]
@@ -1964,14 +1981,17 @@ def analytics_overview():
     )
     
     # Account totals remain independent of pagination and filters.
+    retention_clause, retention_params = visit_retention_clause(
+        user_id, column="v.ts"
+    )
     totals = query_db(
         """
         SELECT COUNT(*) AS clicks, COUNT(DISTINCT v.session_id) AS visitors
         FROM visits v
         JOIN links l ON v.link_id = l.id
         WHERE l.user_id = ?
-        """,
-        [user_id],
+        """ + retention_clause,
+        [user_id] + retention_params,
         one=True,
     )
     total_clicks = totals["clicks"]
@@ -1980,10 +2000,12 @@ def analytics_overview():
     link_click_stats = {link["id"]: {"clicks": 0} for link in links}
     if links:
         placeholders = ", ".join("?" for _ in links)
+        plain_clause, plain_params = visit_retention_clause(user_id)
         counts = query_db(
             "SELECT link_id, COUNT(*) AS clicks FROM visits "
-            f"WHERE link_id IN ({placeholders}) GROUP BY link_id",
-            list(link_click_stats),
+            f"WHERE link_id IN ({placeholders})" + plain_clause
+            + " GROUP BY link_id",
+            list(link_click_stats) + plain_params,
         )
         for row in counts:
             link_click_stats[row["link_id"]]["clicks"] = row["clicks"]
@@ -2026,6 +2048,8 @@ def export_csv(code_id):
     if not link or not _can_view_link_analytics(link):
         return "Link not found", 404
 
+    retention_clause, retention_params = visit_retention_clause(link["user_id"])
+
     # Reuse aggregation logic (simplified for export)
     # Note: In a production app, we would refactor this common logic into helper functions.
     # For now, we will query fresh data to ensure accuracy.
@@ -2038,8 +2062,9 @@ def export_csv(code_id):
             SUM(CASE WHEN behavior = 'Curious' THEN 1 ELSE 0 END) as curious,
             SUM(CASE WHEN behavior = 'Interested' THEN 1 ELSE 0 END) as interested,
             SUM(CASE WHEN behavior = 'Highly engaged' THEN 1 ELSE 0 END) as engaged
-        FROM visits WHERE link_id = ?
-    """, [link["id"]], one=True)
+        FROM visits WHERE link_id = ?{retention_clause}
+    """.format(retention_clause=retention_clause),
+    [link["id"]] + retention_params, one=True)
     
     # 2. Region (using continent data for better grouping)
     region_data_raw = query_db(
@@ -2050,12 +2075,13 @@ def export_csv(code_id):
                 ELSE region 
             END as location,
             COUNT(*) as count
-        FROM visits 
-        WHERE link_id = ? AND (country IS NOT NULL OR region IS NOT NULL)
+        FROM visits
+        WHERE link_id = ?{retention_clause}
+          AND (country IS NOT NULL OR region IS NOT NULL)
         GROUP BY location
         ORDER BY count DESC
-        """, 
-        [link["id"]]
+        """.format(retention_clause=retention_clause),
+        [link["id"]] + retention_params
     )
     
     # Group countries into continents for CSV
@@ -2075,19 +2101,27 @@ def export_csv(code_id):
     city_data = query_db(
         """
         SELECT city, country, COUNT(*) as count 
-        FROM visits 
-        WHERE link_id = ? AND city IS NOT NULL AND city != 'Unknown'
+        FROM visits
+        WHERE link_id = ?{retention_clause}
+          AND city IS NOT NULL AND city != 'Unknown'
         GROUP BY city, country
         ORDER BY count DESC
-        """, 
-        [link["id"]]
+        """.format(retention_clause=retention_clause),
+        [link["id"]] + retention_params
     )
     
     # 3. Device
-    device_data = query_db("SELECT device, COUNT(*) as count FROM visits WHERE link_id = ? GROUP BY device", [link["id"]])
+    device_data = query_db(
+        "SELECT device, COUNT(*) as count FROM visits WHERE link_id = ?"
+        + retention_clause + " GROUP BY device",
+        [link["id"]] + retention_params,
+    )
     
     # 4. Hourly distribution (defaults to UTC to match analytics(); optional ?tz= override)
-    hourly_raw = query_db("SELECT ts, timezone FROM visits WHERE link_id = ?", [link["id"]])
+    hourly_raw = query_db(
+        "SELECT ts, timezone FROM visits WHERE link_id = ?" + retention_clause,
+        [link["id"]] + retention_params,
+    )
     from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
     tz_param = (request.args.get("tz") or "").strip()
@@ -2189,16 +2223,20 @@ def export_link_analytics_excel(code_id):
         link = query_db("SELECT * FROM links WHERE code = ?", [code_id], one=True)
         if not link or not _can_view_link_analytics(link):
             return "Link not found", 404
-        
+
+        retention_clause, retention_params = visit_retention_clause(
+            link["user_id"]
+        )
+
         # Use the same unique visitor logic as the analytics route
         visits = query_db(
             """
             SELECT ts, ip_address, country, city, browser, isp, hostname, org, timezone, device, behavior, is_suspicious, latitude, longitude, user_agent, referrer
             FROM visits
-            WHERE link_id = ?
+            WHERE link_id = ?{retention_clause}
             ORDER BY ts DESC
-            """,
-            [link["id"]],
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params,
         )
         
         # Escape helper for HTML-formatted Excel export (#18)
