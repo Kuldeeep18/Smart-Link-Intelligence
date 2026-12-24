@@ -70,13 +70,25 @@ def save_webhook_settings():
 
     from webhook_alerts import validate_webhook_url
 
-    payload = request.get_json(silent=True) or request.form
-    url = (payload.get("url") or "").strip()
+    if request.is_json:
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"success": False, "error": "Invalid JSON payload."}), 400
+    else:
+        payload = request.form
+
+    raw_url = payload.get("url", "")
+    if not isinstance(raw_url, str):
+        return jsonify({"success": False, "error": "Webhook URL must be a string."}), 400
+    url = raw_url.strip()
+
     raw_enabled = payload.get("enabled", False)
     if isinstance(raw_enabled, str):
         enabled = raw_enabled.strip().lower() in ("1", "true", "yes", "on")
+    elif isinstance(raw_enabled, bool):
+        enabled = raw_enabled
     else:
-        enabled = bool(raw_enabled)
+        return jsonify({"success": False, "error": "Invalid enabled value."}), 400
 
     if url:
         ok, err, _ = validate_webhook_url(url)
@@ -84,6 +96,11 @@ def save_webhook_settings():
             return jsonify({"success": False, "error": err}), 400
     elif enabled:
         return jsonify({"success": False, "error": "A valid webhook URL is required when enabling alerts."}), 400
+
+    if enabled:
+        current_cfg = get_user_webhook_config(g.user["id"])
+        if not current_cfg.get("has_secret"):
+            return jsonify({"success": False, "error": "Generate a signing secret before enabling webhook alerts."}), 400
 
     save_user_webhook_config(g.user["id"], url=url, enabled=enabled)
     return jsonify({"success": True, "webhook": get_user_webhook_config(g.user["id"])})
@@ -97,7 +114,10 @@ def generate_webhook_secret():
         return denied
 
     new_secret = secrets.token_urlsafe(32)
-    save_user_webhook_config(g.user["id"], secret=new_secret)
+    try:
+        save_user_webhook_config(g.user["id"], secret=new_secret)
+    except RuntimeError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 503
     return jsonify({
         "success": True,
         "secret": new_secret,
