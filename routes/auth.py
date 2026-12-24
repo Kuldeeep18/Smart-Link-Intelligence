@@ -244,13 +244,18 @@ def check_availability():
 def login():
     """User login"""
     if request.method == "POST":
-        from rate_limiter import enforce_auth_rate_limit
+        from rate_limiter import (
+            clear_auth_account,
+            enforce_auth_rate_limit,
+            record_auth_failure,
+        )
 
         username_or_email = (request.form.get("username") or "").strip()
         limited = enforce_auth_rate_limit(
             "login",
             identifier=username_or_email.lower() or None,
             template="login.html",
+            record_account=False,
         )
         if limited is not None:
             return limited
@@ -287,6 +292,7 @@ def login():
             email = username_or_email.lower()
             user = query_db("SELECT * FROM users WHERE email = ?", [email], one=True)
             if not user:
+                record_auth_failure("login", username_or_email)
                 flash("No account found with this email address", "danger")
                 return render_template("login.html")
         else:
@@ -294,15 +300,18 @@ def login():
             username = username_or_email.lower()
             user = query_db("SELECT * FROM users WHERE username = ?", [username], one=True)
             if not user:
+                record_auth_failure("login", username_or_email)
                 flash("No account found with this username", "danger")
                 return render_template("login.html")
 
         # Validate password
         if not check_password_hash(user["password_hash"], password):
+            record_auth_failure("login", username_or_email)
             flash("Incorrect password", "danger")
             return render_template("login.html")
 
         # Login successful
+        clear_auth_account("login", username_or_email, user["username"], user["email"])
         session[USER_SESSION_KEY] = user["id"]
         
         # Track user login activity
