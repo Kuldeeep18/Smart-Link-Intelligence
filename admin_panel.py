@@ -1061,7 +1061,7 @@ def analytics():
         FROM ad_impressions 
         WHERE timestamp >= ?
         GROUP BY DATE(timestamp)
-        ORDER BY date DESC
+        ORDER BY date ASC
     """, [start_date.isoformat()])
     
     # Top revenue generating users
@@ -1094,7 +1094,7 @@ def analytics():
         FROM users
         WHERE created_at >= ?
         GROUP BY DATE(created_at)
-        ORDER BY date DESC
+        ORDER BY date ASC
     """, [start_date.isoformat()])
     
     # Link creation trends
@@ -1103,19 +1103,19 @@ def analytics():
         FROM links
         WHERE created_at >= ?
         GROUP BY DATE(created_at)
-        ORDER BY date DESC
+        ORDER BY date ASC
     """, [start_date.isoformat()])
     
     # Calculate totals
-    total_revenue = sum(row['daily_revenue'] for row in revenue_by_day)
-    total_impressions = sum(row['impressions'] for row in revenue_by_day)
+    total_revenue = sum((row['daily_revenue'] or 0) for row in revenue_by_day)
+    total_impressions = sum((row['impressions'] or 0) for row in revenue_by_day)
     
     # Clean data (explicit conversion to dicts to avoid serialization errors)
     revenue_by_day_data = [
         {
             "date": row["date"],
-            "daily_revenue": row["daily_revenue"],
-            "impressions": row["impressions"]
+            "daily_revenue": row["daily_revenue"] or 0,
+            "impressions": row["impressions"] or 0
         } 
         for row in revenue_by_day
     ]
@@ -1125,8 +1125,8 @@ def analytics():
             "id": row["id"],
             "username": row["username"],
             "email": row["email"],
-            "total_revenue": row["total_revenue"],
-            "impressions": row["impressions"]
+            "total_revenue": row["total_revenue"] or 0,
+            "impressions": row["impressions"] or 0
         }
         for row in top_revenue_users
     ]
@@ -1134,15 +1134,33 @@ def analytics():
     ad_performance_data = [
         {
             "ad_type": row["ad_type"],
-            "impressions": row["impressions"],
-            "revenue": row["revenue"],
-            "avg_revenue": row["avg_revenue"]
+            "impressions": row["impressions"] or 0,
+            "revenue": row["revenue"] or 0,
+            "avg_revenue": row["avg_revenue"] or 0
         }
         for row in ad_performance
     ]
     
-    user_growth_data = [{"date": row["date"], "new_users": row["new_users"]} for row in user_growth]
-    link_trends_data = [{"date": row["date"], "new_links": row["new_links"]} for row in link_trends]
+    # Align growth series on one shared, zero-filled date axis.
+    user_counts_by_date = {
+        row["date"]: row["new_users"] or 0
+        for row in user_growth
+        if row["date"] is not None
+    }
+    link_counts_by_date = {
+        row["date"]: row["new_links"] or 0
+        for row in link_trends
+        if row["date"] is not None
+    }
+    growth_dates = sorted(set(user_counts_by_date) | set(link_counts_by_date))
+    user_growth_data = [
+        {"date": date, "new_users": user_counts_by_date.get(date, 0)}
+        for date in growth_dates
+    ]
+    link_trends_data = [
+        {"date": date, "new_links": link_counts_by_date.get(date, 0)}
+        for date in growth_dates
+    ]
     
     return render_template('admin/analytics.html',
                          revenue_by_day=revenue_by_day_data,
