@@ -9,6 +9,8 @@ from contextlib import closing
 
 from flask import Flask, g, session
 
+from flask import Flask, g, session
+
 import admin_panel
 import database
 from routes import auth, links, main
@@ -25,6 +27,10 @@ class AnalyticsOverviewExcelExportTests(unittest.TestCase):
         database.ensure_db()
 
         with closing(sqlite3.connect(db_path)) as db:
+            db.executescript("""
+                # Keep the existing SQL statements here unchanged.
+            """)
+            db.commit()
             db.executescript("""
                 INSERT INTO users (id, username, password_hash)
                     VALUES (1, 'owner', 'hash'), (2, 'other', 'hash');
