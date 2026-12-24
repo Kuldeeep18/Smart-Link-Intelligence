@@ -22,9 +22,7 @@ from werkzeug.utils import secure_filename
 from decorators import login_required, login_or_admin_required
 from database import query_db, execute_db, get_user_preferences, visit_retention_clause
 from config import ADMIN_SESSION_KEY, DATABASE, MEMBERSHIP_TIERS, RETURNING_WINDOW_HOURS, MULTI_CLICK_THRESHOLD, UPLOAD_FOLDER, ALLOWED_EXTENSIONS
-
 ALLOWED_BEHAVIOR_RULES = frozenset({"standard", "progression", "password_protected"})
-
 from utils import (
     generate_code, utcnow, get_link_password_hash, ensure_session,
     get_client_ip, hash_value, detect_region, detect_device,
