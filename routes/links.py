@@ -2037,7 +2037,14 @@ def analytics_overview():
 @links_bp.route("/links/<code_id>/csv")
 @login_or_admin_required
 def export_csv(code_id):
-    """Export link analytics as CSV"""
+    """Export link analytics as CSV.
+
+    Hourly click counts default to UTC (``Hourly (UTC)``) so they match the
+    ``hourly_data`` series built by ``analytics()``. Pass ``?tz=visitor`` to
+    bucket visits in each visitor's stored timezone (``Hourly (Visitor Local Time)``)
+    or pass a valid IANA zone name like ``?tz=Asia/Kolkata``; invalid values
+    safely fall back to UTC.
+    """
     link = query_db("SELECT * FROM links WHERE code = ?", [code_id], one=True)
 
     if not link or not _can_view_link_analytics(link):
@@ -2103,24 +2110,47 @@ def export_csv(code_id):
     # 3. Device
     device_data = query_db("SELECT device, COUNT(*) as count FROM visits WHERE link_id = ? GROUP BY device", [link["id"]])
     
-    # 4. Hourly distribution using visitor's local timezone
+    # 4. Hourly distribution (defaults to UTC to match analytics(); optional ?tz= override)
     hourly_raw = query_db("SELECT ts, timezone FROM visits WHERE link_id = ?", [link["id"]])
-    from zoneinfo import ZoneInfo
-    local_hours = []
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    tz_param = (request.args.get("tz") or "").strip()
+    target_tz = timezone.utc
+    use_visitor_tz = False
+    hourly_label = "Hourly (UTC)"
+
+    if tz_param.lower() == "visitor":
+        use_visitor_tz = True
+        hourly_label = "Hourly (Visitor Local Time)"
+    elif tz_param and tz_param.upper() != "UTC":
+        try:
+            target_tz = ZoneInfo(tz_param)
+            hourly_label = f"Hourly ({tz_param})"
+        except (ZoneInfoNotFoundError, ValueError):
+            target_tz = timezone.utc
+            hourly_label = "Hourly (UTC)"
+
+    bucketed_hours = []
     for row in hourly_raw:
         try:
-            dt_utc = datetime.fromisoformat(row["ts"]).replace(tzinfo=timezone.utc)
-            tz_name = row["timezone"] or "UTC"
-            try:
-                visitor_tz = ZoneInfo(tz_name)
-            except:
-                visitor_tz = timezone.utc
-            
-            dt_local = dt_utc.astimezone(visitor_tz)
-            local_hours.append(dt_local.hour)
-        except: 
+            ts_str = row["ts"]
+            if isinstance(ts_str, str) and ts_str.endswith("Z"):
+                ts_str = ts_str[:-1] + "+00:00"
+            dt = datetime.fromisoformat(ts_str)
+            dt_utc = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+            if use_visitor_tz:
+                tz_name = row["timezone"] or "UTC"
+                try:
+                    row_tz = ZoneInfo(tz_name)
+                except (ZoneInfoNotFoundError, ValueError):
+                    row_tz = timezone.utc
+            else:
+                row_tz = target_tz
+
+            bucketed_hours.append(dt_utc.astimezone(row_tz).hour)
+        except (TypeError, ValueError):
             pass
-    hour_counts = Counter(local_hours)
+    hour_counts = Counter(bucketed_hours)
 
     # Build CSV
     output = io.StringIO()
@@ -2157,8 +2187,8 @@ def export_csv(code_id):
         writer.writerow(['Device', sanitize_csv_cell(d['device']), d['count']])
         
     # Hourly
-    for h, c in hour_counts.items():
-        writer.writerow(['Hourly', f"{h}:00", c])
+    for h in sorted(hour_counts):
+        writer.writerow([hourly_label, f"{h}:00", hour_counts[h]])
 
     # Track CSV export activity
     if g.user:
