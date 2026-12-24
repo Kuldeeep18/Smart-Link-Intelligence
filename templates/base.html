@@ -13,6 +13,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/chat.css') }}">
   {% block extra_head %}{% endblock %}
+</head>
 
 <body>
   <nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-4 shadow-sm">
@@ -199,8 +200,8 @@
                 </select>
               </div>
               <div class="col-md-12 mt-3">
-                <label class="form-label fw-semibold">Behavior Thresholds (DDoS Protection)</label>
-                <select class="form-select" name="behavior_rule_id">
+                <label for="modalBehaviorRuleId" class="form-label fw-semibold">Behavior Thresholds (DDoS Protection)</label>
+                <select class="form-select" name="behavior_rule_id" id="modalBehaviorRuleId">
                   <option value="">Use Default Thresholds</option>
                   {% for rule in behavior_rules %}
                   <option value="{{ rule.id }}" {% if rule.is_default %}selected{% endif %}>
@@ -216,13 +217,13 @@
             <div id="modalProgressiveFields" style="display: none;">
               <div class="row g-3">
                 <div class="col-md-6">
-                  <label class="form-label fw-semibold">Returning Visitor URL</label>
-                  <input type="url" name="returning_url" class="form-control"
+                  <label for="modalReturningUrl" class="form-label fw-semibold">Returning Visitor URL</label>
+                  <input type="url" name="returning_url" id="modalReturningUrl" class="form-control"
                     placeholder="https://example.com/returning">
                 </div>
                 <div class="col-md-6">
-                  <label class="form-label fw-semibold">CTA URL</label>
-                  <input type="url" name="cta_url" class="form-control" placeholder="https://example.com/cta">
+                  <label for="modalCtaUrl" class="form-label fw-semibold">CTA URL</label>
+                  <input type="url" name="cta_url" id="modalCtaUrl" class="form-control" placeholder="https://example.com/cta">
                 </div>
               </div>
             </div>

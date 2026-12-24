@@ -3,6 +3,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from html.parser import HTMLParser
 
 if not hasattr(hashlib, "scrypt"):
     hashlib.scrypt = lambda password, *, salt, n, r, p, maxmem=0, dklen=64: hashlib.pbkdf2_hmac(
@@ -13,6 +14,37 @@ import admin_panel
 import app as app_module
 import config
 import database
+
+
+class QuickCreateParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.ids = []
+        self.labels = {}
+        self.controls = {}
+        self.in_form = False
+        self.label_for = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if "id" in attrs:
+            self.ids.append(attrs["id"])
+        if tag == "form":
+            self.in_form = attrs.get("id") == "quickCreateModalForm"
+        if self.in_form and tag in ("select", "input") and "name" in attrs:
+            self.controls[attrs["name"]] = (tag, attrs)
+        if self.in_form and tag == "label":
+            self.label_for = attrs.get("for")
+
+    def handle_data(self, data):
+        if self.label_for and data.strip():
+            self.labels[" ".join(data.split())] = self.label_for
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.in_form = False
+        if tag == "label":
+            self.label_for = None
 
 
 class AccessibilityTests(unittest.TestCase):
@@ -58,6 +90,43 @@ class AccessibilityTests(unittest.TestCase):
             self.assertIn('aria-label="Toggle navigation"', html)
             self.assertIn('for="chatInput"', html)
             self.assertIn('aria-label="Send message"', html)
+
+    def test_base_template_closes_head_before_body(self):
+        html = self.client.get("/login").get_data(as_text=True)
+        self.assertRegex(html, r"</head>\s*<body\b")
+
+    def test_quick_create_fields_and_labels(self):
+        with self.client.session_transaction() as sess:
+            sess["uid"] = self.user_id
+        response = self.client.get("/dashboard")
+        self.assertEqual(response.status_code, 200)
+        page = QuickCreateParser()
+        page.feed(response.get_data(as_text=True))
+        self.assertIn("quickCreateModal", page.ids)
+        self.assertIn("modalProgressiveFields", page.ids)
+        tag, rule = page.controls["behavior_rule"]
+        self.assertEqual(tag, "select")
+        self.assertEqual(rule["id"], "modalBehaviorRule")
+        for name, label in (
+            ("behavior_rule_id", "Behavior Thresholds (DDoS Protection)"),
+            ("returning_url", "Returning Visitor URL"),
+            ("cta_url", "CTA URL"),
+        ):
+            _, control = page.controls[name]
+            control_id = control["id"]
+            self.assertEqual(page.ids.count(control_id), 1)
+            self.assertEqual(page.labels[label], control_id)
+
+    def test_quick_create_change_handler_is_defined(self):
+        html = self.client.get("/login").get_data(as_text=True)
+        page = QuickCreateParser()
+        page.feed(html)
+        _, rule = page.controls["behavior_rule"]
+        self.assertRegex(rule["onchange"], r"^\s*toggleModalFields\s*\(\s*\)")
+        self.assertIn("/static/js/main.js", html)
+        with self.client.get("/static/js/main.js") as response:
+            script = response.get_data(as_text=True)
+            self.assertRegex(script, r"window\.toggleModalFields\s*=\s*function\b")
 
     def test_settings_and_password_protected_pages_have_labels(self):
         pw_resp = self.client.get("/p/pw123")
