@@ -26,7 +26,7 @@ from utils import (
     get_client_ip, hash_value, detect_region, detect_device, 
     get_detailed_location, parse_browser, parse_os, get_isp_info,
     classify_behavior, detect_suspicious, decide_target, evaluate_state,
-    trust_score, attention_decay, country_to_continent, normalize_isp, sanitize_csv_cell
+    trust_score, attention_decay, country_to_continent, normalize_isp, sanitize_csv_cell, escape_like_pattern
 )
 
 links_bp = Blueprint('links', __name__)
@@ -1919,6 +1919,39 @@ def analytics(code):
         return redirect(url_for("main.index"))
 
 
+OVERVIEW_FILTER_STATES = ("Active", "High Interest", "Decaying", "Inactive", PAUSED_STATE)
+OVERVIEW_FILTER_RULES = ("standard", "progression", "password_protected")
+
+
+def _build_overview_link_filters(user_id, search, state, behavior_rule, table_alias=""):
+    """Build parameterized SQL WHERE clause and params for overview link filters."""
+    prefix = f"{table_alias}." if table_alias else ""
+    clauses = [f"{prefix}user_id = ?"]
+    params = [user_id]
+    if search:
+        pattern = escape_like_pattern(search)
+        clauses.append(
+            f"(LOWER({prefix}code) LIKE LOWER(?) ESCAPE '!' OR LOWER({prefix}primary_url) LIKE LOWER(?) ESCAPE '!')"
+        )
+        params.extend([pattern, pattern])
+    if state == PAUSED_STATE:
+        clauses.append(f"({prefix}manually_paused = 1 OR {prefix}state = ?)")
+        params.append(state)
+    elif state:
+        clauses.append(f"{prefix}state = ? AND COALESCE({prefix}manually_paused, 0) = 0")
+        params.append(state)
+    if behavior_rule:
+        clauses.append(f"{prefix}behavior_rule = ?")
+        params.append(behavior_rule)
+    return " AND ".join(clauses), params
+
+
+def _safe_excel_cell(value):
+    """Neutralize spreadsheet formulas and escape HTML for Excel HTML export cells."""
+    text = "" if value is None else str(value)
+    return html.escape(str(sanitize_csv_cell(text)), quote=True)
+
+
 @links_bp.route("/analytics-overview")
 @login_required
 def analytics_overview():
@@ -1934,24 +1967,9 @@ def analytics_overview():
     if per_page not in (10, 25, 50, 100):
         per_page = 25
     page = max(1, request.args.get("page", 1, type=int))
-    states = ("Active", "High Interest", "Decaying", "Inactive", PAUSED_STATE)
-    rules = ("standard", "progression", "password_protected")
-    clauses = ["user_id = ?"]
-    params = [user_id]
-    if search:
-        pattern = "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
-        clauses.append("(LOWER(code) LIKE LOWER(?) ESCAPE '!' OR LOWER(primary_url) LIKE LOWER(?) ESCAPE '!')")
-        params.extend([pattern, pattern])
-    if state == PAUSED_STATE:
-        clauses.append("(manually_paused = 1 OR state = ?)")
-        params.append(state)
-    elif state:
-        clauses.append("state = ? AND COALESCE(manually_paused, 0) = 0")
-        params.append(state)
-    if behavior_rule:
-        clauses.append("behavior_rule = ?")
-        params.append(behavior_rule)
-    where = " AND ".join(clauses)
+    states = OVERVIEW_FILTER_STATES
+    rules = OVERVIEW_FILTER_RULES
+    where, params = _build_overview_link_filters(user_id, search, state, behavior_rule)
     filtered_count = query_db(
         "SELECT COUNT(*) AS count FROM links WHERE " + where, params, one=True
     )["count"]
@@ -2322,3 +2340,116 @@ def export_link_analytics_excel(code_id):
         import traceback
         traceback.print_exc()
         return f"Export Error: {html.escape(str(e), quote=True)}", 500
+
+
+@links_bp.route("/analytics-overview/export-excel")
+@login_required
+def export_analytics_overview_excel():
+    """Export filtered analytics overview summary as Excel."""
+    from admin_panel import track_user_activity
+
+    user_id = g.user["id"]
+    search = request.args.get("q", "").strip()
+    state = request.args.get("state", "").strip()
+    behavior_rule = request.args.get("behavior_rule", "").strip()
+
+    where, params = _build_overview_link_filters(user_id, search, state, behavior_rule)
+    links = query_db(
+        """SELECT id, code, primary_url, returning_url, cta_url,
+                  behavior_rule, state, created_at,
+                  COALESCE(manually_paused, 0) AS manually_paused
+           FROM links WHERE """
+        + where
+        + " ORDER BY created_at DESC, id DESC",
+        params,
+    )
+
+    clicks_by_link = {link["id"]: 0 for link in links}
+    if links:
+        joined_where, joined_params = _build_overview_link_filters(
+            user_id, search, state, behavior_rule, table_alias="l"
+        )
+        retention_clause, retention_params = visit_retention_clause(
+            user_id, column="v.ts"
+        )
+        click_rows = query_db(
+            "SELECT v.link_id, COUNT(*) AS clicks "
+            "FROM visits v JOIN links l ON v.link_id = l.id "
+            f"WHERE {joined_where}{retention_clause} "
+            "GROUP BY v.link_id",
+            joined_params + retention_params,
+        )
+        for row in click_rows:
+            if row["link_id"] in clicks_by_link:
+                clicks_by_link[row["link_id"]] = row["clicks"]
+
+    generated_at = utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    rows_html = []
+    for index, link in enumerate(links, 1):
+        display_state = PAUSED_STATE if link["manually_paused"] else link["state"]
+        click_count = clicks_by_link.get(link["id"], 0)
+        rows_html.append(
+            f"""
+                <tr>
+                    <td class="center">{index}</td>
+                    <td>{_safe_excel_cell(link["code"])}</td>
+                    <td>{_safe_excel_cell(link["behavior_rule"])}</td>
+                    <td>{_safe_excel_cell(display_state)}</td>
+                    <td>{click_count}</td>
+                    <td>{_safe_excel_cell(link["primary_url"])}</td>
+                    <td>{_safe_excel_cell(link["returning_url"])}</td>
+                    <td>{_safe_excel_cell(link["cta_url"])}</td>
+                    <td>{_safe_excel_cell(link["created_at"])}</td>
+                </tr>"""
+        )
+
+    html_content = f"""
+        <html>
+        <head>
+            <meta charset="utf-8">
+            <style>
+                table {{ border-collapse: collapse; width: 100%; }}
+                th, td {{ border: 1px solid #ddd; padding: 8px; text-align: left; font-size: 10pt; }}
+                th {{ background-color: #f2f2f2; font-weight: bold; }}
+                .center {{ text-align: center; }}
+                .header {{ background-color: #333; color: white; padding: 15px; margin-bottom: 20px; }}
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <h2>Analytics Overview Export</h2>
+                <p>Generated on: {_safe_excel_cell(generated_at)}</p>
+                <p>Total Links: {len(links)}</p>
+            </div>
+            <table>
+                <tr>
+                    <th>Sr. No.</th>
+                    <th>Code</th>
+                    <th>Rule</th>
+                    <th>State</th>
+                    <th>Clicks</th>
+                    <th>Primary URL</th>
+                    <th>Returning URL</th>
+                    <th>CTA URL</th>
+                    <th>Created At</th>
+                </tr>
+                {"".join(rows_html)}
+            </table>
+        </body>
+        </html>
+        """
+
+    track_user_activity(
+        user_id,
+        "export_analytics",
+        f"Exported analytics overview (Excel) with {len(links)} links",
+    )
+
+    return Response(
+        html_content,
+        mimetype="application/vnd.ms-excel",
+        headers={
+            "Content-disposition": "attachment; filename=analytics_overview.xls",
+            "Content-Type": "application/vnd.ms-excel; charset=utf-8",
+        },
+    )
