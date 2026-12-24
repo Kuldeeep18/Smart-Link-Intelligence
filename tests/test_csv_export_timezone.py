@@ -34,8 +34,6 @@ class CsvHourlyTimezoneTests(unittest.TestCase):
                 VALUES (1, 'owner', 'test');
             INSERT INTO links (id, user_id, code, primary_url, created_at)
                 VALUES (1, 1, 'demo', 'https://example.org', '2026-01-01');
-            INSERT INTO user_preferences (user_id, analytics_retention)
-                VALUES (1, 0);
         """)
         self.app = Flask(__name__)
 
