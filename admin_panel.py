@@ -19,6 +19,7 @@ from functools import wraps
 from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, Response, g, current_app
 from werkzeug.security import check_password_hash, generate_password_hash
 from config import ADMIN_SESSION_KEY, DATABASE
+from database import prune_expired_visits
 from utils import escape_like_pattern, sanitize_csv_cell
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
@@ -1448,6 +1449,45 @@ def maintenance():
     return render_template('admin/maintenance.html', 
                          is_maintenance_on=is_maintenance_on,
                          maintenance_message=maintenance_message)
+
+
+@admin_bp.route('/maintenance/prune-visits', methods=['POST'])
+@admin_required
+def prune_visits():
+    """Delete expired visits for all users or one selected user."""
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        payload = {}
+    raw_user_id = payload.get("user_id", request.form.get("user_id"))
+    user_id = None
+    if raw_user_id not in (None, ""):
+        if isinstance(raw_user_id, bool) or (
+            isinstance(raw_user_id, float) and not raw_user_id.is_integer()
+        ):
+            return jsonify({"success": False, "message": "Invalid user_id"}), 400
+        try:
+            user_id = int(raw_user_id)
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "message": "Invalid user_id"}), 400
+        if user_id < 1:
+            return jsonify({"success": False, "message": "Invalid user_id"}), 400
+        if not query_db("SELECT id FROM users WHERE id = ?", [user_id], one=True):
+            return jsonify({"success": False, "message": "User not found"}), 404
+
+    deleted_count = prune_expired_visits(user_id)
+    scope = f"user {user_id}" if user_id is not None else "all users"
+    log_admin_activity(
+        "prune_expired_visits",
+        "user" if user_id is not None else "system",
+        user_id,
+        f"Deleted {deleted_count} expired visit(s) for {scope}",
+    )
+    return jsonify({
+        "success": True,
+        "deleted_count": deleted_count,
+        "user_id": user_id,
+    })
+
 
 @admin_bp.route('/revenue', methods=['GET'])
 @admin_required

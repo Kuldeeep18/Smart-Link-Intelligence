@@ -106,6 +106,23 @@ All optional configuration lives in `.env` (see [`.env.example`](.env.example)):
 
 > **Multi-worker note:** Both `DDoSProtection` and `AuthRateLimiter` store sliding-window counters in per-process memory. When running multiple WSGI/Gunicorn workers, each worker maintains independent rate-limit counters unless backed by a shared external store.
 
+### Retention pruning
+
+Expired analytics visits are removed only when pruning runs. Run it manually or from cron:
+
+```bash
+flask --app app prune-visits
+flask --app app prune-visits --user-id 123
+```
+
+The optional `--user-id` limits pruning to one user. Without it, every link owner is pruned according to their saved analytics retention preference. A daily cron example:
+
+```cron
+15 3 * * * cd /path/to/Smart-Link-Intelligence && /path/to/.venv/bin/flask --app app prune-visits
+```
+
+Admins can also trigger the same maintenance action with an authenticated, CSRF-protected `POST /admin/maintenance/prune-visits` request. Pass `user_id` to limit it to one user; the response reports the deleted row count and the action is written to the admin activity log.
+
 ---
 
 ## 🧭 Where Contributors Should Start
