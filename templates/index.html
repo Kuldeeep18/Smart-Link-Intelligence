@@ -473,8 +473,107 @@
         </div>
       </div>
 
-      <!-- Quick Access to Analytics -->
+      <!-- Quick Access to Analytics & Bulk Link Management -->
       {% if links %}
+      <div class="card shadow-sm border-0 mb-4" id="dashboardLinksCard">
+        <div class="card-header bg-white border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <div>
+            <h5 class="mb-0">
+              <i class="bi bi-list-check text-primary me-2"></i>Your Smart Links
+            </h5>
+            <small class="text-muted">Select links to pause, resume, export, or delete in bulk</small>
+          </div>
+          <div class="d-flex flex-wrap align-items-center gap-2" id="bulkActionsToolbar" role="toolbar" aria-label="Bulk link actions">
+            <span class="badge bg-light text-dark border" id="selectedLinksSummary">
+              <span id="selectedLinksCount">0</span> selected
+            </span>
+            <button type="button" class="btn btn-outline-warning btn-sm" id="bulkPauseBtn" disabled>
+              <i class="bi bi-pause-fill me-1" aria-hidden="true"></i>Pause Selected
+            </button>
+            <button type="button" class="btn btn-outline-success btn-sm" id="bulkResumeBtn" disabled>
+              <i class="bi bi-play-fill me-1" aria-hidden="true"></i>Resume Selected
+            </button>
+            <button type="button" class="btn btn-outline-primary btn-sm" id="bulkExportCsvBtn">
+              <i class="bi bi-filetype-csv me-1" aria-hidden="true"></i>Export CSV
+            </button>
+            <button type="button" class="btn btn-outline-danger btn-sm" id="bulkDeleteBtn" disabled>
+              <i class="bi bi-trash me-1" aria-hidden="true"></i>Delete Selected
+            </button>
+          </div>
+        </div>
+        <div class="card-body p-0">
+          <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0" id="dashboardLinksTable">
+              <thead class="table-light">
+                <tr>
+                  <th style="width: 44px;">
+                    <div class="form-check mb-0">
+                      <input class="form-check-input" type="checkbox" id="selectAllLinks" aria-label="Select all links">
+                      <label class="visually-hidden" for="selectAllLinks">Select all links</label>
+                    </div>
+                  </th>
+                  <th>Code</th>
+                  <th>Rule</th>
+                  <th>State</th>
+                  <th>Primary URL</th>
+                  <th class="text-end">Quick Links</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for link in links %}
+                {% set display_state = 'Paused' if link.manually_paused else link.state %}
+                <tr data-link-id="{{ link.id }}">
+                  <td>
+                    <div class="form-check mb-0">
+                      <input
+                        class="form-check-input link-select-checkbox"
+                        type="checkbox"
+                        id="selectLink_{{ link.id }}"
+                        value="{{ link.id }}"
+                        data-link-code="{{ link.code }}"
+                        aria-label="Select link {{ link.code }}"
+                      >
+                      <label class="visually-hidden" for="selectLink_{{ link.id }}">Select link {{ link.code }}</label>
+                    </div>
+                  </td>
+                  <td><code class="bg-light px-2 py-1 rounded">{{ link.code }}</code></td>
+                  <td class="text-capitalize">
+                    <span class="badge bg-secondary">{{ link.behavior_rule | replace('_', ' ') }}</span>
+                  </td>
+                  <td>
+                    <span class="badge link-state-badge
+                      {% if display_state == 'Active' %}bg-success
+                      {% elif display_state == 'High Interest' %}bg-primary
+                      {% elif display_state == 'Decaying' %}bg-warning
+                      {% elif display_state == 'Inactive' %}bg-danger
+                      {% else %}bg-secondary
+                      {% endif %}">
+                      {{ display_state }}
+                    </span>
+                  </td>
+                  <td>
+                    <div class="text-truncate small" style="max-width: 280px;" title="{{ link.primary_url }}">
+                      {{ link.primary_url }}
+                    </div>
+                  </td>
+                  <td class="text-end">
+                    <div class="btn-group btn-group-sm">
+                      <a class="btn btn-outline-primary" href="{{ url_for('links.analytics', code=link.code) }}" title="View analytics for {{ link.code }}" aria-label="View analytics for {{ link.code }}">
+                        <i class="bi bi-bar-chart" aria-hidden="true"></i>
+                      </a>
+                      <a class="btn btn-outline-success" href="{{ url_for('links.redirect_link', code=link.code) }}" target="_blank" rel="noopener noreferrer" title="Open link {{ link.code }}" aria-label="Open link {{ link.code }}">
+                        <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
+                      </a>
+                    </div>
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
       <div class="card shadow-sm border-0">
         <div class="card-body">
           <div class="row align-items-center">
@@ -780,5 +879,6 @@
   });
 </script>
 <script src="{{ url_for('static', filename='js/link_management.js') }}"></script>
+<script src="{{ url_for('static', filename='js/bulk_links.js') }}"></script>
 
 {% endblock %}

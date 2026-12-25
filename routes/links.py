@@ -1157,6 +1157,287 @@ def password_protected(code):
         return redirect(url_for("main.landing"))
 
 
+def _parse_link_id_list(raw_ids):
+    """Validate and deduplicate a non-empty list of positive link IDs."""
+    if not isinstance(raw_ids, list) or not raw_ids:
+        return None, "link_ids must be a non-empty list of integers"
+    seen = set()
+    parsed_ids = []
+    max_int64 = (1 << 63) - 1
+    for raw_id in raw_ids:
+        if isinstance(raw_id, bool):
+            return None, "Invalid link ID in link_ids"
+        if isinstance(raw_id, int):
+            link_id = raw_id
+        elif isinstance(raw_id, str):
+            stripped = raw_id.strip()
+            if not stripped or not (stripped.isascii() and stripped.isdigit()):
+                return None, "Invalid link ID in link_ids"
+            link_id = int(stripped)
+        else:
+            return None, "Invalid link ID in link_ids"
+        if link_id < 1 or link_id > max_int64:
+            return None, "Invalid link ID in link_ids"
+        if link_id not in seen:
+            seen.add(link_id)
+            parsed_ids.append(link_id)
+    return parsed_ids, None
+
+
+def _fetch_owned_links(link_ids, user_id, columns="id, code, state, auto_disabled, COALESCE(manually_paused, 0) AS manually_paused"):
+    """Fetch only the links from ``link_ids`` that belong to ``user_id``."""
+    if not link_ids:
+        return []
+    placeholders = ", ".join("?" for _ in link_ids)
+    return query_db(
+        f"SELECT {columns} FROM links WHERE user_id = ? AND id IN ({placeholders})",
+        [user_id] + list(link_ids),
+    )
+
+
+@links_bp.route("/links/bulk-status", methods=["POST"])
+@login_required
+def bulk_status_links():
+    """Bulk pause or resume links owned by the authenticated user."""
+    from admin_panel import track_user_activity
+    from database import get_db
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"success": False, "message": "Invalid JSON payload"}), 400
+
+    action = (data.get("action") or "").strip().lower()
+    if action not in ("pause", "resume"):
+        return jsonify({"success": False, "message": "Action must be 'pause' or 'resume'"}), 400
+
+    raw_ids = data.get("link_ids") if "link_ids" in data else data.get("ids")
+    link_ids, error = _parse_link_id_list(raw_ids)
+    if error:
+        return jsonify({"success": False, "message": error}), 400
+
+    owned_links = _fetch_owned_links(link_ids, g.user["id"])
+    if not owned_links:
+        return jsonify({
+            "success": False,
+            "message": "No matching links found",
+            "updated_count": 0,
+            "updated_ids": [],
+        }), 404
+
+    owned_ids_set = {row["id"] for row in owned_links}
+    skipped_ids = [lid for lid in link_ids if lid not in owned_ids_set]
+    skipped_auto_disabled_ids = []
+    updated_ids = []
+    now = utcnow()
+    db = get_db()
+
+    try:
+        for row in owned_links:
+            lid = row["id"]
+            if action == "pause":
+                new_state = PAUSED_STATE if not row["auto_disabled"] else row["state"]
+                db.execute(
+                    "UPDATE links SET manually_paused = 1, state = ? WHERE id = ? AND user_id = ?",
+                    [new_state, lid, g.user["id"]],
+                )
+                updated_ids.append(lid)
+            else:
+                if row["auto_disabled"]:
+                    skipped_auto_disabled_ids.append(lid)
+                    continue
+                restored = evaluate_state(lid, now)
+                db.execute(
+                    "UPDATE links SET manually_paused = 0, state = ? WHERE id = ? AND user_id = ?",
+                    [restored, lid, g.user["id"]],
+                )
+                updated_ids.append(lid)
+        db.commit()
+    except Exception:
+        db.rollback()
+        return jsonify({"success": False, "message": "Failed to update selected links"}), 500
+
+    if action == "resume" and not updated_ids and skipped_auto_disabled_ids:
+        return jsonify({
+            "success": False,
+            "message": "Selected links were auto-disabled by DDoS protection and must be recovered from the DDoS dashboard.",
+            "updated_count": 0,
+            "updated_ids": [],
+            "skipped_auto_disabled_ids": skipped_auto_disabled_ids,
+        }), 409
+
+    verb = "paused" if action == "pause" else "resumed"
+    track_user_activity(
+        g.user["id"],
+        "bulk_status_links",
+        f"Bulk {verb} {len(updated_ids)} link(s)",
+    )
+    return jsonify({
+        "success": True,
+        "action": action,
+        "updated_count": len(updated_ids),
+        "updated_ids": updated_ids,
+        "skipped_ids": skipped_ids,
+        "skipped_auto_disabled_ids": skipped_auto_disabled_ids,
+        "message": f"{len(updated_ids)} link(s) {verb} successfully",
+    })
+
+
+@links_bp.route("/links/bulk-delete", methods=["POST"])
+@login_required
+def bulk_delete_links():
+    """Bulk delete links owned by the authenticated user with cascade cleanup."""
+    from admin_panel import track_user_activity
+    from database import get_db
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"success": False, "message": "Invalid JSON payload"}), 400
+
+    raw_ids = data.get("link_ids") if "link_ids" in data else data.get("ids")
+    link_ids, error = _parse_link_id_list(raw_ids)
+    if error:
+        return jsonify({"success": False, "message": error}), 400
+
+    owned_links = _fetch_owned_links(link_ids, g.user["id"], columns="id, code")
+    if not owned_links:
+        return jsonify({
+            "success": False,
+            "message": "No matching links found",
+            "deleted_count": 0,
+            "deleted_ids": [],
+        }), 404
+
+    owned_ids = [row["id"] for row in owned_links]
+    owned_ids_set = set(owned_ids)
+    skipped_ids = [lid for lid in link_ids if lid not in owned_ids_set]
+    placeholders = ", ".join("?" for _ in owned_ids)
+    db = get_db()
+
+    try:
+        db.execute(f"DELETE FROM visits WHERE link_id IN ({placeholders})", owned_ids)
+        db.execute(f"DELETE FROM ddos_events WHERE link_id IN ({placeholders})", owned_ids)
+        db.execute(f"DELETE FROM ad_impressions WHERE link_id IN ({placeholders})", owned_ids)
+        db.execute(
+            f"DELETE FROM links WHERE user_id = ? AND id IN ({placeholders})",
+            [g.user["id"]] + owned_ids,
+        )
+        db.commit()
+    except Exception:
+        db.rollback()
+        return jsonify({"success": False, "message": "Failed to delete selected links"}), 500
+
+    track_user_activity(
+        g.user["id"],
+        "bulk_delete_links",
+        f"Bulk deleted {len(owned_ids)} link(s)",
+    )
+    return jsonify({
+        "success": True,
+        "deleted_count": len(owned_ids),
+        "deleted_ids": owned_ids,
+        "skipped_ids": skipped_ids,
+        "message": f"{len(owned_ids)} link(s) deleted successfully",
+    })
+
+
+@links_bp.route("/links/export-csv")
+@login_required
+def export_links_csv():
+    """Export links owned by the authenticated user as CSV with formula neutralization."""
+    from admin_panel import track_user_activity
+
+    user_id = g.user["id"]
+    raw_ids = []
+    if "ids" in request.args:
+        ids_param = request.args.get("ids", "")
+        raw_ids = [part.strip() for part in ids_param.split(",") if part.strip()]
+        if not raw_ids:
+            return jsonify({"success": False, "message": "ids must contain at least one integer"}), 400
+    elif "link_ids" in request.args:
+        raw_ids = [part.strip() for part in request.args.getlist("link_ids") if part.strip()]
+        if not raw_ids:
+            return jsonify({"success": False, "message": "link_ids must contain at least one integer"}), 400
+
+    selected_ids = None
+    if raw_ids:
+        selected_ids, error = _parse_link_id_list(raw_ids)
+        if error:
+            return jsonify({"success": False, "message": error}), 400
+
+    if selected_ids is not None:
+        placeholders = ", ".join("?" for _ in selected_ids)
+        links = query_db(
+            f"""SELECT id, code, primary_url, returning_url, cta_url,
+                       behavior_rule, state, created_at,
+                       COALESCE(manually_paused, 0) AS manually_paused
+                FROM links
+                WHERE user_id = ? AND id IN ({placeholders})
+                ORDER BY created_at DESC, id DESC""",
+            [user_id] + selected_ids,
+        )
+    else:
+        links = query_db(
+            """SELECT id, code, primary_url, returning_url, cta_url,
+                      behavior_rule, state, created_at,
+                      COALESCE(manually_paused, 0) AS manually_paused
+               FROM links
+               WHERE user_id = ?
+               ORDER BY created_at DESC, id DESC""",
+            [user_id],
+        )
+
+    clicks_by_link = {row["id"]: 0 for row in links}
+    if links:
+        exported_ids = list(clicks_by_link)
+        placeholders = ", ".join("?" for _ in exported_ids)
+        retention_clause, retention_params = visit_retention_clause(user_id)
+        counts = query_db(
+            f"SELECT link_id, COUNT(*) AS clicks FROM visits "
+            f"WHERE link_id IN ({placeholders}){retention_clause} "
+            "GROUP BY link_id",
+            exported_ids + retention_params,
+        )
+        for row in counts:
+            clicks_by_link[row["link_id"]] = row["clicks"]
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow([
+        "Code",
+        "Primary URL",
+        "Returning URL",
+        "CTA URL",
+        "Rule",
+        "State",
+        "Clicks",
+        "Created At",
+    ])
+    for row in links:
+        display_state = PAUSED_STATE if row["manually_paused"] else row["state"]
+        writer.writerow([
+            sanitize_csv_cell(row["code"] or ""),
+            sanitize_csv_cell(row["primary_url"] or ""),
+            sanitize_csv_cell(row["returning_url"] or ""),
+            sanitize_csv_cell(row["cta_url"] or ""),
+            sanitize_csv_cell(row["behavior_rule"] or ""),
+            sanitize_csv_cell(display_state or ""),
+            clicks_by_link.get(row["id"], 0),
+            sanitize_csv_cell(row["created_at"] or ""),
+        ])
+
+    track_user_activity(
+        user_id,
+        "export_links_csv",
+        f"Exported {len(links)} link(s) to CSV",
+    )
+
+    return Response(
+        output.getvalue(),
+        mimetype="text/csv",
+        headers={"Content-disposition": "attachment; filename=smart_links_export.csv"},
+    )
+
+
 @links_bp.route("/delete-link/<int:link_id>", methods=["POST"])
 @login_required
 def delete_link(link_id):
