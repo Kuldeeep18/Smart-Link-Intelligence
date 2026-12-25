@@ -3,13 +3,14 @@ Smart Link Intelligence - Main Application
 Refactored Flask application with modular structure
 """
 
+import click
 import hmac
 import os
 import secrets
 import sys
 from flask import Flask, abort, current_app, g, jsonify, render_template, request, session
 from config import ADMIN_SESSION_KEY, DATABASE, FLASK_CONFIG, USER_SESSION_KEY, validate_secret_key
-from database import ensure_db, close_db, query_db
+from database import ensure_db, close_db, prune_expired_visits, query_db
 from ddos_protection import DDoSProtection
 from rate_limiter import AuthRateLimiter
 
@@ -50,6 +51,22 @@ def create_app() -> Flask:
     app.before_request(_before_request)
     app.before_request(_verify_csrf)
     app.teardown_appcontext(close_db)
+
+    @app.cli.command("prune-visits")
+    @click.option(
+        "--user-id",
+        type=click.IntRange(min=1),
+        default=None,
+        help="Only prune expired visits for this user.",
+    )
+    def prune_visits_command(user_id):
+        """Delete visits older than each owner's retention preference."""
+        if user_id is not None and query_db(
+            "SELECT id FROM users WHERE id = ?", [user_id], one=True
+        ) is None:
+            raise click.ClickException(f"User {user_id} not found.")
+        deleted_count = prune_expired_visits(user_id)
+        click.echo(f"Deleted {deleted_count} expired visit(s).")
     
     # Ensure upload directory exists
     os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
