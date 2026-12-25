@@ -135,6 +135,13 @@ class AuthGuardTests(AdminTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("/login", response.location)
 
+    def test_settings_and_link_analytics_redirect_anonymous_users(self):
+        for path in ("/settings", "/links/demo"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 302)
+                self.assertIn("/login", response.location)
+
 
 class MaintenanceTests(AdminTestCase):
     def set_mode(self, on):

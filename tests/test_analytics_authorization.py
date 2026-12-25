@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from contextlib import closing
 
 from flask import Flask, g, session
 
@@ -21,7 +22,7 @@ class AnalyticsAuthorizationTests(unittest.TestCase):
         db_path = temp.name + "/analytics.db"
         self.start_patch(patch.object(database, "DATABASE", db_path))
         database.ensure_db()
-        with sqlite3.connect(db_path) as db:
+        with closing(sqlite3.connect(db_path)) as db:
             db.executescript("""
                 INSERT INTO users (id, username, password_hash)
                     VALUES (1, 'owner', 'test'), (2, 'other', 'test');
@@ -32,6 +33,7 @@ class AnalyticsAuthorizationTests(unittest.TestCase):
                 INSERT INTO user_preferences (user_id, analytics_retention)
                     VALUES (1, 0);
             """)
+            db.commit()
 
         app = Flask(__name__)
         app.config.update(TESTING=True, SECRET_KEY="local-test")

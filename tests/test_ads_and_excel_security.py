@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from urllib.parse import quote
-
+from contextlib import closing
 from flask import Flask, g, session
 
 import admin_panel
@@ -57,7 +57,7 @@ class AdsInterstitialAndExcelExportSecurityTests(unittest.TestCase):
         self.start_patch(patch.object(database, "DATABASE", db_path))
         database.ensure_db()
 
-        with sqlite3.connect(db_path) as db:
+        with closing(sqlite3.connect(db_path)) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS personalized_ads (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -95,6 +95,7 @@ class AdsInterstitialAndExcelExportSecurityTests(unittest.TestCase):
                          NULL,
                          '2026-01-01');
             """)
+            db.commit()
 
         self.db_path = db_path
         app = Flask(
@@ -119,6 +120,7 @@ class AdsInterstitialAndExcelExportSecurityTests(unittest.TestCase):
         self.start_patch(patch.object(admin_panel, "track_user_activity"))
         self.start_patch(patch.object(admin_panel, "log_admin_activity"))
         self.client = app.test_client()
+        self.authenticate_owner()
 
     def start_patch(self, patcher):
         mock = patcher.start()
@@ -198,7 +200,7 @@ class AdsInterstitialAndExcelExportSecurityTests(unittest.TestCase):
         xss_browser = 'Chrome" /><script>alert(4)</script>'
         xss_isp = "<script>isp()</script>"
 
-        with sqlite3.connect(self.db_path) as db:
+        with closing(sqlite3.connect(self.db_path)) as db:
             db.execute(
                 """
                 INSERT INTO links (id, user_id, code, primary_url, created_at)
@@ -225,6 +227,7 @@ class AdsInterstitialAndExcelExportSecurityTests(unittest.TestCase):
                     "56.78</b>",
                 ),
             )
+            db.commit()
 
         self.authenticate_owner()
         resp = self.client.get(f"/links/{quote(xss_code, safe='')}/export-excel")
