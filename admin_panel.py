@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from functools import wraps
 from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, Response, g, current_app
 from werkzeug.security import check_password_hash, generate_password_hash
-from config import DATABASE
+from config import ADMIN_SESSION_KEY, DATABASE
 from utils import escape_like_pattern, sanitize_csv_cell
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
@@ -53,7 +53,6 @@ admin_bp.add_app_template_filter(get_activity_badge_color, 'get_activity_badge_c
 admin_bp.add_app_template_filter(get_activity_icon, 'get_activity_icon')
 
 # Admin configuration
-ADMIN_SESSION_KEY = "admin_uid"
 ADMIN_PASSWORD_HASH = generate_password_hash("admin123")  # Change this in production
 AD_REVENUE_RATES = {
     "large": 0.05,  # $0.05 per large ad impression
@@ -258,6 +257,12 @@ def ensure_admin_tables():
 def admin_login():
     """Admin login page - requires password every time"""
     if request.method == 'POST':
+        from rate_limiter import enforce_auth_rate_limit
+
+        limited = enforce_auth_rate_limit("admin_login", template="admin/login.html")
+        if limited is not None:
+            return limited
+
         password = request.form.get('password', '').strip()
         
         if not password:
@@ -383,7 +388,8 @@ def live_stats():
 def recent_activities_api():
     """Get recent user activities for live feed"""
     try:
-        limit = int(request.args.get('limit', 10))
+        limit = request.args.get('limit', 10, type=int)
+        limit = max(1, min(limit, 100))
         
         activities = query_db("""
             SELECT ua.*, u.username
@@ -454,7 +460,8 @@ def live_revenue():
 def users():
     """User management page"""
     search = request.args.get('search', '').strip()
-    page = int(request.args.get('page', 1))
+    page = request.args.get('page', 1, type=int)
+    page = max(1, page)
     per_page = 20
     
     # Build query based on search
@@ -610,7 +617,7 @@ def toggle_user_premium(user_id):
     
     if new_status == 1:
         # Get tier from request, default to elite
-        data = request.get_json() or {}
+        data = request.get_json(silent=True) or {}
         requested_tier = data.get('tier', 'elite')
         
         # Validate tier
@@ -948,25 +955,57 @@ def broadcast():
         msg_type = request.form.get('type', 'info')
         audience = request.form.get('audience', 'all')
         selected_user_ids = request.form.getlist('user_ids')
-        
-        target_group = 'all'
-        target_user_ids = []
-        
-        if audience == 'selected':
-            target_user_ids = [int(uid) for uid in selected_user_ids if uid.isdigit()]
-            target_group = None
-        elif audience == 'all':
-            target_group = 'all'
-        else:
-            target_group = audience # 'free', 'elite', 'elite_pro'
-        
+
+        valid_types = {'info', 'success', 'warning', 'danger'}
+        valid_audiences = {'all', 'free', 'elite', 'elite_pro', 'selected'}
+
         if not message:
             flash("Message is required", "danger")
             return redirect(url_for('admin.broadcast'))
-            
-        if audience == 'selected' and not target_user_ids:
-            flash("Please select at least one user", "danger")
+
+        if msg_type not in valid_types:
+            flash("Invalid notification type", "danger")
             return redirect(url_for('admin.broadcast'))
+
+        if audience not in valid_audiences:
+            flash("Invalid audience", "danger")
+            return redirect(url_for('admin.broadcast'))
+
+        target_group = 'all'
+        target_user_ids = []
+
+        if audience == 'selected':
+            seen_ids = set()
+
+            for raw_id in selected_user_ids:
+                if not raw_id.isascii() or not raw_id.isdecimal():
+                    continue
+
+                user_id = int(raw_id)
+
+                if user_id in seen_ids:
+                    continue
+
+                user = query_db(
+                    "SELECT id FROM users WHERE id = ?",
+                    [user_id],
+                    one=True
+                )
+
+                if user:
+                    target_user_ids.append(user_id)
+                    seen_ids.add(user_id)
+
+            target_group = None
+
+            if not target_user_ids:
+                flash("Please select at least one valid user", "danger")
+                return redirect(url_for('admin.broadcast'))
+
+        elif audience == 'all':
+            target_group = 'all'
+        else:
+            target_group = audience
 
         # Prepare for logging
         target_name = "All Users"
@@ -1027,7 +1066,7 @@ def analytics():
         FROM ad_impressions 
         WHERE timestamp >= ?
         GROUP BY DATE(timestamp)
-        ORDER BY date DESC
+        ORDER BY date ASC
     """, [start_date.isoformat()])
     
     # Top revenue generating users
@@ -1060,7 +1099,7 @@ def analytics():
         FROM users
         WHERE created_at >= ?
         GROUP BY DATE(created_at)
-        ORDER BY date DESC
+        ORDER BY date ASC
     """, [start_date.isoformat()])
     
     # Link creation trends
@@ -1069,19 +1108,19 @@ def analytics():
         FROM links
         WHERE created_at >= ?
         GROUP BY DATE(created_at)
-        ORDER BY date DESC
+        ORDER BY date ASC
     """, [start_date.isoformat()])
     
     # Calculate totals
-    total_revenue = sum(row['daily_revenue'] for row in revenue_by_day)
-    total_impressions = sum(row['impressions'] for row in revenue_by_day)
+    total_revenue = sum((row['daily_revenue'] or 0) for row in revenue_by_day)
+    total_impressions = sum((row['impressions'] or 0) for row in revenue_by_day)
     
     # Clean data (explicit conversion to dicts to avoid serialization errors)
     revenue_by_day_data = [
         {
             "date": row["date"],
-            "daily_revenue": row["daily_revenue"],
-            "impressions": row["impressions"]
+            "daily_revenue": row["daily_revenue"] or 0,
+            "impressions": row["impressions"] or 0
         } 
         for row in revenue_by_day
     ]
@@ -1091,8 +1130,8 @@ def analytics():
             "id": row["id"],
             "username": row["username"],
             "email": row["email"],
-            "total_revenue": row["total_revenue"],
-            "impressions": row["impressions"]
+            "total_revenue": row["total_revenue"] or 0,
+            "impressions": row["impressions"] or 0
         }
         for row in top_revenue_users
     ]
@@ -1100,15 +1139,33 @@ def analytics():
     ad_performance_data = [
         {
             "ad_type": row["ad_type"],
-            "impressions": row["impressions"],
-            "revenue": row["revenue"],
-            "avg_revenue": row["avg_revenue"]
+            "impressions": row["impressions"] or 0,
+            "revenue": row["revenue"] or 0,
+            "avg_revenue": row["avg_revenue"] or 0
         }
         for row in ad_performance
     ]
     
-    user_growth_data = [{"date": row["date"], "new_users": row["new_users"]} for row in user_growth]
-    link_trends_data = [{"date": row["date"], "new_links": row["new_links"]} for row in link_trends]
+    # Align growth series on one shared, zero-filled date axis.
+    user_counts_by_date = {
+        row["date"]: row["new_users"] or 0
+        for row in user_growth
+        if row["date"] is not None
+    }
+    link_counts_by_date = {
+        row["date"]: row["new_links"] or 0
+        for row in link_trends
+        if row["date"] is not None
+    }
+    growth_dates = sorted(set(user_counts_by_date) | set(link_counts_by_date))
+    user_growth_data = [
+        {"date": date, "new_users": user_counts_by_date.get(date, 0)}
+        for date in growth_dates
+    ]
+    link_trends_data = [
+        {"date": date, "new_links": link_counts_by_date.get(date, 0)}
+        for date in growth_dates
+    ]
     
     return render_template('admin/analytics.html',
                          revenue_by_day=revenue_by_day_data,
@@ -1300,6 +1357,9 @@ def feedbacks():
 def respond_to_feedback(feedback_id):
     """Respond to a feedback"""
     try:
+        if not query_db("SELECT id FROM feedbacks WHERE id = ?", [feedback_id], one=True):
+            return jsonify({"success": False, "message": "Feedback not found"}), 404
+
         response = request.form.get('response', '').strip()
         if not response:
             return jsonify({"success": False, "message": "Response cannot be empty"}), 400
@@ -1324,6 +1384,9 @@ def respond_to_feedback(feedback_id):
 def update_feedback_status(feedback_id):
     """Update feedback status"""
     try:
+        if not query_db("SELECT id FROM feedbacks WHERE id = ?", [feedback_id], one=True):
+            return jsonify({"success": False, "message": "Feedback not found"}), 404
+
         new_status = request.form.get('status')
         if new_status not in ['new', 'responded', 'closed']:
             return jsonify({"success": False, "message": "Invalid status"}), 400
@@ -1343,6 +1406,9 @@ def update_feedback_status(feedback_id):
 def delete_feedback(feedback_id):
     """Delete a feedback"""
     try:
+        if not query_db("SELECT id FROM feedbacks WHERE id = ?", [feedback_id], one=True):
+            return jsonify({"success": False, "message": "Feedback not found"}), 404
+
         execute_db("DELETE FROM feedbacks WHERE id = ?", [feedback_id])
         
         log_admin_activity("delete_feedback", "feedback", feedback_id, f"Deleted feedback ID: {feedback_id}")

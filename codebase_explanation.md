@@ -49,7 +49,6 @@ This document provides a detailed explanation of the non-UI code files within th
 *   **Jinja2 Custom Filters (`get_activity_badge_color`, `get_activity_icon`):**
     *   Custom filters are registered to enhance the admin UI by providing dynamic styling (colors and icons) for different user activity types in templates.
 *   **Admin Configuration:**
-    *   `ADMIN_SESSION_KEY`: Defines the session key used to identify a logged-in administrator.
     *   `ADMIN_PASSWORD_HASH`: **CRITICAL SECURITY RISK:** A hardcoded hashed password for the default admin user. This should be replaced with a secure method for storing and retrieving admin credentials (e.g., environment variables, configuration files, or a dedicated admin user management system).
     *   `AD_REVENUE_RATES`: Defines the revenue generated per ad impression for different ad types.
 *   **`load_user_context()` (before_request):**
@@ -154,6 +153,7 @@ This document provides a detailed explanation of the non-UI code files within th
 *   **Session Configuration:**
     *   `SESSION_COOKIE_NAME`: The name of the session cookie used by the Flask application.
     *   `USER_SESSION_KEY`: The key used to store the user ID in the Flask session.
+    *   `ADMIN_SESSION_KEY`: The key used to identify a logged-in administrator in the Flask session.
 *   **Link Behavior Configuration:**
     *   `RETURNING_WINDOW_HOURS`: Defines the time window (in hours) within which a visitor is considered "returning" for progressive redirection logic.
     *   `MULTI_CLICK_THRESHOLD`: The number of clicks from a user within a certain period that flags them as "highly engaged" for behavior analysis.
@@ -298,7 +298,7 @@ This document provides a detailed explanation of the non-UI code files within th
     *   **Behavior:** If `g.user` is not set (meaning no user is logged in), it flashes a warning message and redirects the user to the login page (`url_for("login")`).
     *   **Usage:** Applied to routes that require a regular user to be logged in.
 *   **`login_or_admin_required(fn)` decorator:**
-    *   **Functionality:** Provides a more flexible authentication check, allowing access to the decorated route if either a regular user is logged in (`g.user`) OR an administrator is logged in (`session.get("admin_uid")`).
+    *   **Functionality:** Provides a more flexible authentication check, allowing access to the decorated route if either a regular user is logged in (`g.user`) OR an administrator is logged in (`session.get(ADMIN_SESSION_KEY)`).
     *   **Behavior:** If neither a regular user nor an admin is logged in, it flashes a warning and redirects to the regular user login page.
     *   **Usage:** Useful for routes that might be accessible by both regular users and administrators, or if there's a common shared resource that either can manage.
 *   **`@wraps(fn)`:**

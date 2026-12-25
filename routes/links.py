@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import csv
+import html
 import hmac
 import io
 import secrets
@@ -18,14 +19,14 @@ from flask import Blueprint, current_app, render_template, request, redirect, ur
 from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.utils import secure_filename
 from decorators import login_required, login_or_admin_required
-from database import query_db, execute_db
-from config import DATABASE, MEMBERSHIP_TIERS, RETURNING_WINDOW_HOURS, MULTI_CLICK_THRESHOLD, UPLOAD_FOLDER, ALLOWED_EXTENSIONS
+from database import query_db, execute_db, get_user_preferences, visit_retention_clause
+from config import ADMIN_SESSION_KEY, DATABASE, MEMBERSHIP_TIERS, RETURNING_WINDOW_HOURS, MULTI_CLICK_THRESHOLD, UPLOAD_FOLDER, ALLOWED_EXTENSIONS
 from utils import (
     generate_code, utcnow, get_link_password_hash, ensure_session, 
     get_client_ip, hash_value, detect_region, detect_device, 
     get_detailed_location, parse_browser, parse_os, get_isp_info,
     classify_behavior, detect_suspicious, decide_target, evaluate_state,
-    trust_score, attention_decay, country_to_continent, normalize_isp, sanitize_csv_cell
+    trust_score, attention_decay, country_to_continent, normalize_isp, sanitize_csv_cell, escape_like_pattern
 )
 
 links_bp = Blueprint('links', __name__)
@@ -175,6 +176,78 @@ def detect_ua_referrer(user_agent: str) -> str:
     return ""
 
 
+def _resolve_referrer(user_agent: str) -> str:
+    """Resolve visit referrer from URL params, social app User-Agent, or HTTP Referer."""
+    # 1. Check URL parameters first (robust for mobile apps/PDFs)
+    referrer = (
+        request.args.get("ref")
+        or request.args.get("source")
+        or request.args.get("utm_source")
+    )
+
+    # 2. Check User-Agent for social media apps (they often strip HTTP Referer)
+    if not referrer:
+        referrer = detect_ua_referrer(user_agent)
+
+    # 3. Fallback to HTTP Referer header (normalize external domains, filter internal)
+    if not referrer:
+        http_referrer = request.headers.get("Referer", "")
+        if http_referrer:
+            try:
+                ref_domain = urlparse(http_referrer).netloc.lower()
+                current_domain = urlparse(request.host_url).netloc.lower()
+                if ref_domain and ref_domain != current_domain:
+                    if any(x in ref_domain for x in ("whatsapp.com", "wa.me", "chat.whatsapp.com")):
+                        referrer = "WhatsApp"
+                    elif any(x in ref_domain for x in ("facebook.com", "fb.com", "messenger.com", "fb.me", "m.facebook.com", "l.facebook.com", "lm.facebook.com")):
+                        referrer = "Facebook"
+                    elif any(x in ref_domain for x in ("instagram.com", "l.instagram.com")):
+                        referrer = "Instagram"
+                    elif any(x in ref_domain for x in ("t.co", "twitter.com", "x.com", "mobile.twitter.com")):
+                        referrer = "Twitter"
+                    elif any(x in ref_domain for x in ("linkedin.com", "lnkd.in")):
+                        referrer = "LinkedIn"
+                    elif any(x in ref_domain for x in ("youtube.com", "youtu.be", "m.youtube.com")):
+                        referrer = "YouTube"
+                    elif any(x in ref_domain for x in ("t.me", "telegram.me", "telegram.org")):
+                        referrer = "Telegram"
+                    elif any(x in ref_domain for x in ("google.com", "google.", "www.google.")):
+                        referrer = "Google"
+                    elif "mail.google.com" in ref_domain:
+                        referrer = "Gmail"
+                    else:
+                        referrer = http_referrer
+                else:
+                    referrer = "no referrer"
+            except (ValueError, AttributeError):
+                if http_referrer.startswith(("http://", "https://")):
+                    referrer = http_referrer
+                else:
+                    referrer = "no referrer"
+        else:
+            referrer = "no referrer"
+
+    return referrer[:500]  # Truncate for DB safety
+
+
+def _evaluate_and_persist_state(link, now, ddos_rules) -> str:
+    """Evaluate link state after a non-bot visit and persist transitions."""
+    if _link_is_paused(link):
+        return link["state"]
+
+    new_state = evaluate_state(link["id"], now, ddos_rules)
+    if new_state != link["state"]:
+        if new_state == "Inactive":
+            # Mark as auto-disabled so DDoS recovery works consistent with state
+            execute_db(
+                "UPDATE links SET state = ?, auto_disabled = 1, protection_level = 5, ddos_detected_at = ? WHERE id = ?",
+                [new_state, now.isoformat(), link["id"]],
+            )
+        else:
+            execute_db("UPDATE links SET state = ? WHERE id = ?", [new_state, link["id"]])
+    return new_state
+
+
 def parse_max_clicks(raw):
     """Return (value, error). Empty means no cap."""
     if raw is None or (isinstance(raw, str) and not raw.strip()):
@@ -223,8 +296,11 @@ def create():
     else:
         expires_at = None
 
+    preferences = get_user_preferences(g.user["id"])
+
     # Enforce Feature Restrictions for Free Users
-    requested_rule = data.get("behavior_rule", "standard")
+    requested_rule = data.get("behavior_rule") or preferences["default_behavior"]
+    data["behavior_rule"] = requested_rule
     if user_tier == "free" and requested_rule in ["progression", "password_protected"]:
         data["behavior_rule"] = "standard"
         data["returning_url"] = ""
@@ -239,6 +315,11 @@ def create():
     max_clicks, max_clicks_error = parse_max_clicks(data.get("max_clicks"))
     if max_clicks_error:
         flash(max_clicks_error, "danger")
+        return redirect(url_for("main.index"))
+
+    if not preferences["auto_generate_codes"] and not data.get("code"):
+        flash("Custom alias is required because auto-generate link codes "
+              "is turned off in your preferences", "danger")
         return redirect(url_for("main.index"))
 
     code = data.get("code") or generate_code()
@@ -664,66 +745,7 @@ def redirect_link(code):
     # Get ISP info
     isp_info = get_isp_info(ip_address)
     
-    # Get referrer (Smart Tracking)
-    # 1. Check URL parameters first (robust for mobile apps/PDFs)
-    referrer = (
-        request.args.get("ref") or 
-        request.args.get("source") or 
-        request.args.get("utm_source")
-    )
-    
-    # 2. Check User-Agent for social media apps (they often strip referrer)
-    # This takes priority over HTTP Referer to detect WhatsApp, Instagram, etc.
-    if not referrer:
-        referrer = detect_ua_referrer(user_agent)
-    
-    # 3. Check HTTP Referer header
-    if not referrer:
-        http_referrer = request.headers.get("Referer", "")
-        
-        if http_referrer:
-            from urllib.parse import urlparse
-            try:
-                ref_domain = urlparse(http_referrer).netloc.lower()
-                current_domain = urlparse(request.host_url).netloc.lower()
-                
-                # Check if it's an external referrer
-                if ref_domain and ref_domain != current_domain:
-                    # Check for known social media domains
-                    if any(x in ref_domain for x in ['whatsapp.com', 'wa.me', 'chat.whatsapp.com']):
-                        referrer = 'WhatsApp'
-                    elif any(x in ref_domain for x in ['facebook.com', 'fb.com', 'messenger.com', 'fb.me', 'm.facebook.com', 'l.facebook.com', 'lm.facebook.com']):
-                        referrer = 'Facebook'
-                    elif any(x in ref_domain for x in ['instagram.com', 'l.instagram.com']):
-                        referrer = 'Instagram'
-                    elif any(x in ref_domain for x in ['t.co', 'twitter.com', 'x.com', 'mobile.twitter.com']):
-                        referrer = 'Twitter'
-                    elif any(x in ref_domain for x in ['linkedin.com', 'lnkd.in']):
-                        referrer = 'LinkedIn'
-                    elif any(x in ref_domain for x in ['youtube.com', 'youtu.be', 'm.youtube.com']):
-                        referrer = 'YouTube'
-                    elif any(x in ref_domain for x in ['t.me', 'telegram.me', 'telegram.org']):
-                        referrer = 'Telegram'
-                    elif any(x in ref_domain for x in ['google.com', 'google.', 'www.google.']):
-                        referrer = 'Google'
-                    elif 'mail.google.com' in ref_domain:
-                        referrer = 'Gmail'
-                    else:
-                        # External referrer - use the full URL
-                        referrer = http_referrer
-                else:
-                    # Internal referrer (from your own dashboard) - mark as no referrer
-                    referrer = "no referrer"
-            except:
-                # If parsing fails, use the referrer as-is if it looks like a URL
-                if http_referrer.startswith(('http://', 'https://')):
-                    referrer = http_referrer
-                else:
-                    referrer = "no referrer"
-        else:
-            referrer = "no referrer"
-            
-    referrer = referrer[:500]  # Truncate for DB safety
+    referrer = _resolve_referrer(user_agent)
     
     now = utcnow()
 
@@ -794,16 +816,7 @@ def redirect_link(code):
             ],
         )
 
-        new_state = evaluate_state(link["id"], now, ddos_rules)
-        if new_state != link["state"]:
-            if new_state == "Inactive":
-                # Mark as auto-disabled so DDoS recovery works consistent with state
-                execute_db(
-                    "UPDATE links SET state = ?, auto_disabled = 1, protection_level = 5, ddos_detected_at = ? WHERE id = ?", 
-                    [new_state, now.isoformat(), link["id"]]
-                )
-            else:
-                execute_db("UPDATE links SET state = ? WHERE id = ?", [new_state, link["id"]])
+        new_state = _evaluate_and_persist_state(link, now, ddos_rules)
     else:
         # It's a bot/preview, just ensure state doesn't change
         new_state = link["state"]
@@ -875,6 +888,31 @@ def redirect_link(code):
     return redirect(url_for("links.show_ads", code=code, target=target_url))
 
 
+def _is_valid_http_url(url) -> bool:
+    """Return True if url is a well-formed http:// or https:// URL with a network location."""
+    if not isinstance(url, str) or not url or url.strip() != url:
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        return False
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
+def _get_allowed_link_targets(link) -> set:
+    """Return valid http(s) destination URLs configured on a link."""
+    allowed = set()
+    link_keys = link.keys() if hasattr(link, "keys") else ()
+    for field in ("primary_url", "returning_url", "cta_url"):
+        if field in link_keys:
+            value = link[field]
+            if _is_valid_http_url(value):
+                allowed.add(value)
+    return allowed
+
+
 @links_bp.route("/ads/<code>")
 def show_ads(code):
     """Show ads page before redirecting to target"""
@@ -895,6 +933,12 @@ def show_ads(code):
     paused_response = _link_paused_response(link)
     if paused_response is not None:
         return paused_response
+
+    # Prevent open redirects and reflected XSS by allowing only this link's
+    # configured http(s) destinations (#18).
+    if not _is_valid_http_url(target_url) or target_url not in _get_allowed_link_targets(link):
+        flash("Invalid redirect target", "danger")
+        return redirect(url_for("main.index"))
 
     # Get active ads
     ads_data = query_db(
@@ -992,9 +1036,6 @@ def password_protected(code):
             password = request.form.get("password", "").strip()
             
             if password and password_hash and check_password_hash(password_hash, password):
-                # Password is correct, redirect directly to the link destination
-                flash("Password verified successfully!", "success")
-                
                 # Get the target URL based on behavior rules
                 sess_id = ensure_session()
                 user_agent = request.headers.get("User-Agent", "unknown")[:255]
@@ -1005,45 +1046,8 @@ def password_protected(code):
                 browser = parse_browser(user_agent)
                 os_name = parse_os(user_agent)
                 isp_info = get_isp_info(ip_address)
-                
-                # Get referrer (Smart Tracking) - same logic as redirect_link
-                # 1. Check URL parameters first
-                referrer = (
-                    request.args.get("ref") or 
-                    request.args.get("source") or 
-                    request.args.get("utm_source")
-                )
-                
-                # 2. Check User-Agent for social media apps
-                if not referrer:
-                    ua_lower = user_agent.lower()
-                    if 'whatsapp' in ua_lower:
-                        referrer = 'WhatsApp'
-                    elif 'instagram' in ua_lower:
-                        referrer = 'Instagram'
-                    elif any(x in ua_lower for x in ['fban', 'fbav']):
-                        referrer = 'Facebook'
-                
-                # 3. Fallback to HTTP Header (filter internal referrers)
-                if not referrer:
-                    http_referrer = request.headers.get("Referer", "no referrer")
-                    
-                    if http_referrer and http_referrer != 'no referrer':
-                        from urllib.parse import urlparse
-                        try:
-                            ref_domain = urlparse(http_referrer).netloc
-                            current_domain = urlparse(request.host_url).netloc
-                            
-                            if ref_domain and ref_domain != current_domain:
-                                referrer = http_referrer
-                            else:
-                                referrer = "no referrer"
-                        except:
-                            referrer = http_referrer
-                    else:
-                        referrer = "no referrer"
-                        
-                referrer = referrer[:500]
+
+                referrer = _resolve_referrer(user_agent)
                 now = utcnow()
                 ip_hash = hash_value(ip_address)
                 
@@ -1079,7 +1083,10 @@ def password_protected(code):
                 else:
                     print(f"DEBUG: Real User (Password)? UA='{user_agent}' -> LOGGING visit.")
 
-                if not is_bot:
+                if not is_bot and _link_is_paused(link):
+                    # Defensive: paused links are blocked earlier, never overwrite manual pause.
+                    new_state = link["state"]
+                elif not is_bot:
                     # Log the visit
                     execute_db(
                         """
@@ -1112,6 +1119,15 @@ def password_protected(code):
                             ip_address,
                         ],
                     )
+                    new_state = _evaluate_and_persist_state(link, now, ddos_rules)
+                else:
+                    new_state = link["state"]
+
+                if new_state == "Inactive":
+                    flash("Link became inactive due to decay or abnormal behavior", "warning")
+                    return redirect(url_for("main.index"))
+
+                flash("Password verified successfully!", "success")
                 
                 # Check if user wants to skip ads or if link owner has ad-free experience
                 skip_ads = request.args.get('direct', '').lower() == 'true'
@@ -1505,7 +1521,7 @@ def _compute_week_trend(current_count, previous_count):
 def _can_view_link_analytics(link):
     """Allow link owners and authenticated administrators to view analytics."""
     user = g.get("user")
-    return bool(session.get("admin_uid") or (user and link["user_id"] == user["id"]))
+    return bool(session.get(ADMIN_SESSION_KEY) or (user and link["user_id"] == user["id"]))
 
 
 @links_bp.route("/links/<code>")
@@ -1515,11 +1531,15 @@ def analytics(code):
     # Import here to avoid circular imports
     from admin_panel import track_user_activity, log_admin_activity
     
-    is_admin = bool(session.get("admin_uid"))
+    is_admin = bool(session.get(ADMIN_SESSION_KEY))
     try:
         link = query_db("SELECT * FROM links WHERE code = ?", [code], one=True)
         if not link or not _can_view_link_analytics(link):
             return "Link not found", 404
+
+        retention_clause, retention_params = visit_retention_clause(
+            link["user_id"]
+        )
 
         if g.get("user"):
             track_user_activity(g.user["id"], "view_analytics", f"Viewed analytics for link: {code}")
@@ -1559,11 +1579,11 @@ def analytics(code):
                    country, city, latitude, longitude, timezone, browser, os,
                    isp, hostname, org, referrer, user_agent, ip_hash, ip_address
             FROM visits
-            WHERE link_id = ?
+            WHERE link_id = ?{retention_clause}
             ORDER BY ts DESC
             LIMIT 200
-            """,
-            [link["id"]],
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params,
         )
 
         # Recalculate behavior classifications with custom rules
@@ -1583,8 +1603,8 @@ def analytics(code):
         # counters for the displayed rows, including their older visits.
         visits_raw = query_db(
             "SELECT ts, session_id, ip_hash, is_suspicious FROM visits "
-            "WHERE link_id = ? ORDER BY ts ASC",
-            [link["id"]],
+            "WHERE link_id = ?" + retention_clause + " ORDER BY ts ASC",
+            [link["id"]] + retention_params,
         )
         displayed = {visit["session_id"] for visit in visits}
         session_counts = Counter()
@@ -1642,11 +1662,11 @@ def analytics(code):
                 ip_hash,
                 COUNT(*) as total_visits,
                 SUM(CASE WHEN ts >= datetime('now', '-' || ? || ' hours') THEN 1 ELSE 0 END) as recent_visits
-            FROM visits 
-            WHERE link_id = ? 
+            FROM visits
+            WHERE link_id = ?{retention_clause}
             GROUP BY ip_hash
-            """,
-            [returning_window_hours if behavior_rule else RETURNING_WINDOW_HOURS, link["id"]]
+            """.format(retention_clause=retention_clause),
+            [returning_window_hours if behavior_rule else RETURNING_WINDOW_HOURS, link["id"]] + retention_params
         )
 
         curious_users = 0
@@ -1711,11 +1731,12 @@ def analytics(code):
                 END as location,
                 COUNT(*) as count
             FROM visits
-            WHERE link_id = ? AND (country IS NOT NULL OR region IS NOT NULL)
+            WHERE link_id = ?{retention_clause}
+              AND (country IS NOT NULL OR region IS NOT NULL)
             GROUP BY location
             ORDER BY count DESC
-            """,
-            [link["id"]],
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params,
         )
         
         # Group countries into continents
@@ -1736,13 +1757,14 @@ def analytics(code):
         city_data = query_db(
             """
             SELECT city, country, COUNT(*) as count 
-            FROM visits 
-            WHERE link_id = ? AND city IS NOT NULL AND city != 'Unknown'
+            FROM visits
+            WHERE link_id = ?{retention_clause}
+              AND city IS NOT NULL AND city != 'Unknown'
             GROUP BY city, country
             ORDER BY count DESC
             LIMIT 20
-            """, 
-            [link["id"]]
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params
         )
 
         # Get ISP distribution - using COUNT(*) for total clicks
@@ -1750,10 +1772,10 @@ def analytics(code):
             """
             SELECT isp, COUNT(*) as count
             FROM visits
-            WHERE link_id = ?
+            WHERE link_id = ?{retention_clause}
             GROUP BY isp
-            """,
-            [link["id"]]
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params
         )
         
         normalized_isp_counts = {}
@@ -1773,10 +1795,10 @@ def analytics(code):
             """
             SELECT device, COUNT(*) as count
             FROM visits
-            WHERE link_id = ? AND device IS NOT NULL
+            WHERE link_id = ?{retention_clause} AND device IS NOT NULL
             GROUP BY device
-            """,
-            [link["id"]],
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params,
         )
 
 
@@ -1797,7 +1819,9 @@ def analytics(code):
         else:
             weekend_insight = "Gathering engagement pattern data..."
 
-        trust = trust_score(link["id"])
+        trust = trust_score(
+            link["id"], retention_params[0] if retention_params else None
+        )
         
         attention = attention_decay(visits_raw)
 
@@ -1806,11 +1830,12 @@ def analytics(code):
             """
             SELECT country, COUNT(*) as count
             FROM visits
-            WHERE link_id = ? AND country IS NOT NULL AND country != 'Unknown'
+            WHERE link_id = ?{retention_clause}
+              AND country IS NOT NULL AND country != 'Unknown'
             GROUP BY country
             ORDER BY count DESC
-            """,
-            [link["id"]],
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params,
         )
         # Create a simple list of dicts {country: "USA", count: 10}
         country_data = [{'country': row['country'], 'count': row['count']} for row in country_data_raw]
@@ -1894,6 +1919,39 @@ def analytics(code):
         return redirect(url_for("main.index"))
 
 
+OVERVIEW_FILTER_STATES = ("Active", "High Interest", "Decaying", "Inactive", PAUSED_STATE)
+OVERVIEW_FILTER_RULES = ("standard", "progression", "password_protected")
+
+
+def _build_overview_link_filters(user_id, search, state, behavior_rule, table_alias=""):
+    """Build parameterized SQL WHERE clause and params for overview link filters."""
+    prefix = f"{table_alias}." if table_alias else ""
+    clauses = [f"{prefix}user_id = ?"]
+    params = [user_id]
+    if search:
+        pattern = escape_like_pattern(search)
+        clauses.append(
+            f"(LOWER({prefix}code) LIKE LOWER(?) ESCAPE '!' OR LOWER({prefix}primary_url) LIKE LOWER(?) ESCAPE '!')"
+        )
+        params.extend([pattern, pattern])
+    if state == PAUSED_STATE:
+        clauses.append(f"({prefix}manually_paused = 1 OR {prefix}state = ?)")
+        params.append(state)
+    elif state:
+        clauses.append(f"{prefix}state = ? AND COALESCE({prefix}manually_paused, 0) = 0")
+        params.append(state)
+    if behavior_rule:
+        clauses.append(f"{prefix}behavior_rule = ?")
+        params.append(behavior_rule)
+    return " AND ".join(clauses), params
+
+
+def _safe_excel_cell(value):
+    """Neutralize spreadsheet formulas and escape HTML for Excel HTML export cells."""
+    text = "" if value is None else str(value)
+    return html.escape(str(sanitize_csv_cell(text)), quote=True)
+
+
 @links_bp.route("/analytics-overview")
 @login_required
 def analytics_overview():
@@ -1909,24 +1967,9 @@ def analytics_overview():
     if per_page not in (10, 25, 50, 100):
         per_page = 25
     page = max(1, request.args.get("page", 1, type=int))
-    states = ("Active", "High Interest", "Decaying", "Inactive", PAUSED_STATE)
-    rules = ("standard", "progression", "password_protected")
-    clauses = ["user_id = ?"]
-    params = [user_id]
-    if search:
-        pattern = "%" + search.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
-        clauses.append("(LOWER(code) LIKE LOWER(?) ESCAPE '!' OR LOWER(primary_url) LIKE LOWER(?) ESCAPE '!')")
-        params.extend([pattern, pattern])
-    if state == PAUSED_STATE:
-        clauses.append("(manually_paused = 1 OR state = ?)")
-        params.append(state)
-    elif state:
-        clauses.append("state = ? AND COALESCE(manually_paused, 0) = 0")
-        params.append(state)
-    if behavior_rule:
-        clauses.append("behavior_rule = ?")
-        params.append(behavior_rule)
-    where = " AND ".join(clauses)
+    states = OVERVIEW_FILTER_STATES
+    rules = OVERVIEW_FILTER_RULES
+    where, params = _build_overview_link_filters(user_id, search, state, behavior_rule)
     filtered_count = query_db(
         "SELECT COUNT(*) AS count FROM links WHERE " + where, params, one=True
     )["count"]
@@ -1956,14 +1999,17 @@ def analytics_overview():
     )
     
     # Account totals remain independent of pagination and filters.
+    retention_clause, retention_params = visit_retention_clause(
+        user_id, column="v.ts"
+    )
     totals = query_db(
         """
         SELECT COUNT(*) AS clicks, COUNT(DISTINCT v.session_id) AS visitors
         FROM visits v
         JOIN links l ON v.link_id = l.id
         WHERE l.user_id = ?
-        """,
-        [user_id],
+        """ + retention_clause,
+        [user_id] + retention_params,
         one=True,
     )
     total_clicks = totals["clicks"]
@@ -1972,10 +2018,12 @@ def analytics_overview():
     link_click_stats = {link["id"]: {"clicks": 0} for link in links}
     if links:
         placeholders = ", ".join("?" for _ in links)
+        plain_clause, plain_params = visit_retention_clause(user_id)
         counts = query_db(
             "SELECT link_id, COUNT(*) AS clicks FROM visits "
-            f"WHERE link_id IN ({placeholders}) GROUP BY link_id",
-            list(link_click_stats),
+            f"WHERE link_id IN ({placeholders})" + plain_clause
+            + " GROUP BY link_id",
+            list(link_click_stats) + plain_params,
         )
         for row in counts:
             link_click_stats[row["link_id"]]["clicks"] = row["clicks"]
@@ -2005,11 +2053,20 @@ def analytics_overview():
 @links_bp.route("/links/<code_id>/csv")
 @login_or_admin_required
 def export_csv(code_id):
-    """Export link analytics as CSV"""
+    """Export link analytics as CSV.
+
+    Hourly click counts default to UTC (``Hourly (UTC)``) so they match the
+    ``hourly_data`` series built by ``analytics()``. Pass ``?tz=visitor`` to
+    bucket visits in each visitor's stored timezone (``Hourly (Visitor Local Time)``)
+    or pass a valid IANA zone name like ``?tz=Asia/Kolkata``; invalid values
+    safely fall back to UTC.
+    """
     link = query_db("SELECT * FROM links WHERE code = ?", [code_id], one=True)
 
     if not link or not _can_view_link_analytics(link):
         return "Link not found", 404
+
+    retention_clause, retention_params = visit_retention_clause(link["user_id"])
 
     # Reuse aggregation logic (simplified for export)
     # Note: In a production app, we would refactor this common logic into helper functions.
@@ -2023,8 +2080,9 @@ def export_csv(code_id):
             SUM(CASE WHEN behavior = 'Curious' THEN 1 ELSE 0 END) as curious,
             SUM(CASE WHEN behavior = 'Interested' THEN 1 ELSE 0 END) as interested,
             SUM(CASE WHEN behavior = 'Highly engaged' THEN 1 ELSE 0 END) as engaged
-        FROM visits WHERE link_id = ?
-    """, [link["id"]], one=True)
+        FROM visits WHERE link_id = ?{retention_clause}
+    """.format(retention_clause=retention_clause),
+    [link["id"]] + retention_params, one=True)
     
     # 2. Region (using continent data for better grouping)
     region_data_raw = query_db(
@@ -2035,12 +2093,13 @@ def export_csv(code_id):
                 ELSE region 
             END as location,
             COUNT(*) as count
-        FROM visits 
-        WHERE link_id = ? AND (country IS NOT NULL OR region IS NOT NULL)
+        FROM visits
+        WHERE link_id = ?{retention_clause}
+          AND (country IS NOT NULL OR region IS NOT NULL)
         GROUP BY location
         ORDER BY count DESC
-        """, 
-        [link["id"]]
+        """.format(retention_clause=retention_clause),
+        [link["id"]] + retention_params
     )
     
     # Group countries into continents for CSV
@@ -2060,35 +2119,66 @@ def export_csv(code_id):
     city_data = query_db(
         """
         SELECT city, country, COUNT(*) as count 
-        FROM visits 
-        WHERE link_id = ? AND city IS NOT NULL AND city != 'Unknown'
+        FROM visits
+        WHERE link_id = ?{retention_clause}
+          AND city IS NOT NULL AND city != 'Unknown'
         GROUP BY city, country
         ORDER BY count DESC
-        """, 
-        [link["id"]]
+        """.format(retention_clause=retention_clause),
+        [link["id"]] + retention_params
     )
     
     # 3. Device
-    device_data = query_db("SELECT device, COUNT(*) as count FROM visits WHERE link_id = ? GROUP BY device", [link["id"]])
+    device_data = query_db(
+        "SELECT device, COUNT(*) as count FROM visits WHERE link_id = ?"
+        + retention_clause + " GROUP BY device",
+        [link["id"]] + retention_params,
+    )
     
-    # 4. Hourly distribution using visitor's local timezone
-    hourly_raw = query_db("SELECT ts, timezone FROM visits WHERE link_id = ?", [link["id"]])
-    from zoneinfo import ZoneInfo
-    local_hours = []
+    # 4. Hourly distribution (defaults to UTC to match analytics(); optional ?tz= override)
+    hourly_raw = query_db(
+        "SELECT ts, timezone FROM visits WHERE link_id = ?" + retention_clause,
+        [link["id"]] + retention_params,
+    )
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    tz_param = (request.args.get("tz") or "").strip()
+    target_tz = timezone.utc
+    use_visitor_tz = False
+    hourly_label = "Hourly (UTC)"
+
+    if tz_param.lower() == "visitor":
+        use_visitor_tz = True
+        hourly_label = "Hourly (Visitor Local Time)"
+    elif tz_param and tz_param.upper() != "UTC":
+        try:
+            target_tz = ZoneInfo(tz_param)
+            hourly_label = f"Hourly ({tz_param})"
+        except (ZoneInfoNotFoundError, ValueError):
+            target_tz = timezone.utc
+            hourly_label = "Hourly (UTC)"
+
+    bucketed_hours = []
     for row in hourly_raw:
         try:
-            dt_utc = datetime.fromisoformat(row["ts"]).replace(tzinfo=timezone.utc)
-            tz_name = row["timezone"] or "UTC"
-            try:
-                visitor_tz = ZoneInfo(tz_name)
-            except:
-                visitor_tz = timezone.utc
-            
-            dt_local = dt_utc.astimezone(visitor_tz)
-            local_hours.append(dt_local.hour)
-        except: 
+            ts_str = row["ts"]
+            if isinstance(ts_str, str) and ts_str.endswith("Z"):
+                ts_str = ts_str[:-1] + "+00:00"
+            dt = datetime.fromisoformat(ts_str)
+            dt_utc = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+            if use_visitor_tz:
+                tz_name = row["timezone"] or "UTC"
+                try:
+                    row_tz = ZoneInfo(tz_name)
+                except (ZoneInfoNotFoundError, ValueError):
+                    row_tz = timezone.utc
+            else:
+                row_tz = target_tz
+
+            bucketed_hours.append(dt_utc.astimezone(row_tz).hour)
+        except (TypeError, ValueError):
             pass
-    hour_counts = Counter(local_hours)
+    hour_counts = Counter(bucketed_hours)
 
     # Build CSV
     output = io.StringIO()
@@ -2125,8 +2215,8 @@ def export_csv(code_id):
         writer.writerow(['Device', sanitize_csv_cell(d['device']), d['count']])
         
     # Hourly
-    for h, c in hour_counts.items():
-        writer.writerow(['Hourly', f"{h}:00", c])
+    for h in sorted(hour_counts):
+        writer.writerow([hourly_label, f"{h}:00", hour_counts[h]])
 
     # Track CSV export activity
     if g.user:
@@ -2151,18 +2241,26 @@ def export_link_analytics_excel(code_id):
         link = query_db("SELECT * FROM links WHERE code = ?", [code_id], one=True)
         if not link or not _can_view_link_analytics(link):
             return "Link not found", 404
-        
+
+        retention_clause, retention_params = visit_retention_clause(
+            link["user_id"]
+        )
+
         # Use the same unique visitor logic as the analytics route
         visits = query_db(
             """
             SELECT ts, ip_address, country, city, browser, isp, hostname, org, timezone, device, behavior, is_suspicious, latitude, longitude, user_agent, referrer
             FROM visits
-            WHERE link_id = ?
+            WHERE link_id = ?{retention_clause}
             ORDER BY ts DESC
-            """,
-            [link["id"]],
+            """.format(retention_clause=retention_clause),
+            [link["id"]] + retention_params,
         )
         
+        # Escape helper for HTML-formatted Excel export (#18)
+        def _esc(value):
+            return html.escape(str(value), quote=True)
+
         # Create Excel content using HTML table format
         html_content = f"""
         <html>
@@ -2178,8 +2276,8 @@ def export_link_analytics_excel(code_id):
         </head>
         <body>
             <div class="header">
-                <h2>Detailed Visitor Log - {link['code']}</h2>
-                <p>Original URL: {link['primary_url']}</p>
+                <h2>Detailed Visitor Log - {_esc(link['code'])}</h2>
+                <p>Original URL: {_esc(link['primary_url'])}</p>
                 <p>Generated on: {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}</p>
                 <p>Total Records: {len(visits)}</p>
             </div>
@@ -2207,13 +2305,13 @@ def export_link_analytics_excel(code_id):
             html_content += f"""
                 <tr>
                     <td class="center">{i}</td>
-                    <td>{str(v['ts'])[:19]}</td>
-                    <td>{str(v['ip_address'])}</td>
-                    <td>{str(v['country'])}</td>
-                    <td>{str(v['city'])}</td>
-                    <td>{str(v['browser'])}</td>
-                    <td>{provider}</td>
-                    <td>{coordinate}</td>
+                    <td>{_esc(str(v['ts'])[:19])}</td>
+                    <td>{_esc(v['ip_address'])}</td>
+                    <td>{_esc(v['country'])}</td>
+                    <td>{_esc(v['city'])}</td>
+                    <td>{_esc(v['browser'])}</td>
+                    <td>{_esc(provider)}</td>
+                    <td>{_esc(coordinate)}</td>
                 </tr>
             """
         
@@ -2229,15 +2327,129 @@ def export_link_analytics_excel(code_id):
         else:
             log_admin_activity("export_analytics", "link", link["id"], f"Exported detailed visitor log (Excel) for link: {code_id}")
 
+        safe_code = secure_filename(str(code_id)) or "export"
         return Response(
             html_content,
             mimetype="application/vnd.ms-excel",
             headers={
-                "Content-disposition": f"attachment; filename=visitor_log_{code_id}.xls",
+                "Content-disposition": f"attachment; filename=visitor_log_{safe_code}.xls",
                 "Content-Type": "application/vnd.ms-excel; charset=utf-8"
             }
         )
     except Exception as e:
         import traceback
         traceback.print_exc()
-        return f"Export Error: {str(e)}", 500
+        return f"Export Error: {html.escape(str(e), quote=True)}", 500
+
+
+@links_bp.route("/analytics-overview/export-excel")
+@login_required
+def export_analytics_overview_excel():
+    """Export filtered analytics overview summary as Excel."""
+    from admin_panel import track_user_activity
+
+    user_id = g.user["id"]
+    search = request.args.get("q", "").strip()
+    state = request.args.get("state", "").strip()
+    behavior_rule = request.args.get("behavior_rule", "").strip()
+
+    where, params = _build_overview_link_filters(user_id, search, state, behavior_rule)
+    links = query_db(
+        """SELECT id, code, primary_url, returning_url, cta_url,
+                  behavior_rule, state, created_at,
+                  COALESCE(manually_paused, 0) AS manually_paused
+           FROM links WHERE """
+        + where
+        + " ORDER BY created_at DESC, id DESC",
+        params,
+    )
+
+    clicks_by_link = {link["id"]: 0 for link in links}
+    if links:
+        joined_where, joined_params = _build_overview_link_filters(
+            user_id, search, state, behavior_rule, table_alias="l"
+        )
+        retention_clause, retention_params = visit_retention_clause(
+            user_id, column="v.ts"
+        )
+        click_rows = query_db(
+            "SELECT v.link_id, COUNT(*) AS clicks "
+            "FROM visits v JOIN links l ON v.link_id = l.id "
+            f"WHERE {joined_where}{retention_clause} "
+            "GROUP BY v.link_id",
+            joined_params + retention_params,
+        )
+        for row in click_rows:
+            if row["link_id"] in clicks_by_link:
+                clicks_by_link[row["link_id"]] = row["clicks"]
+
+    generated_at = utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    rows_html = []
+    for index, link in enumerate(links, 1):
+        display_state = PAUSED_STATE if link["manually_paused"] else link["state"]
+        click_count = clicks_by_link.get(link["id"], 0)
+        rows_html.append(
+            f"""
+                <tr>
+                    <td class="center">{index}</td>
+                    <td>{_safe_excel_cell(link["code"])}</td>
+                    <td>{_safe_excel_cell(link["behavior_rule"])}</td>
+                    <td>{_safe_excel_cell(display_state)}</td>
+                    <td>{click_count}</td>
+                    <td>{_safe_excel_cell(link["primary_url"])}</td>
+                    <td>{_safe_excel_cell(link["returning_url"])}</td>
+                    <td>{_safe_excel_cell(link["cta_url"])}</td>
+                    <td>{_safe_excel_cell(link["created_at"])}</td>
+                </tr>"""
+        )
+
+    html_content = f"""
+        <html>
+        <head>
+            <meta charset="utf-8">
+            <style>
+                table {{ border-collapse: collapse; width: 100%; }}
+                th, td {{ border: 1px solid #ddd; padding: 8px; text-align: left; font-size: 10pt; }}
+                th {{ background-color: #f2f2f2; font-weight: bold; }}
+                .center {{ text-align: center; }}
+                .header {{ background-color: #333; color: white; padding: 15px; margin-bottom: 20px; }}
+            </style>
+        </head>
+        <body>
+            <div class="header">
+                <h2>Analytics Overview Export</h2>
+                <p>Generated on: {_safe_excel_cell(generated_at)}</p>
+                <p>Total Links: {len(links)}</p>
+            </div>
+            <table>
+                <tr>
+                    <th>Sr. No.</th>
+                    <th>Code</th>
+                    <th>Rule</th>
+                    <th>State</th>
+                    <th>Clicks</th>
+                    <th>Primary URL</th>
+                    <th>Returning URL</th>
+                    <th>CTA URL</th>
+                    <th>Created At</th>
+                </tr>
+                {"".join(rows_html)}
+            </table>
+        </body>
+        </html>
+        """
+
+    track_user_activity(
+        user_id,
+        "export_analytics",
+        f"Exported analytics overview (Excel) with {len(links)} links",
+    )
+
+    return Response(
+        html_content,
+        mimetype="application/vnd.ms-excel",
+        headers={
+            "Content-disposition": "attachment; filename=analytics_overview.xls",
+            "Content-Type": "application/vnd.ms-excel; charset=utf-8",
+        },
+    )

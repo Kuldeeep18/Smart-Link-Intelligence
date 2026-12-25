@@ -5,6 +5,7 @@ Database connection, queries, and setup functions
 
 import os
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from flask import g
 from config import DATABASE
 
@@ -41,10 +42,11 @@ def query_db(query: str, args=None, one=False):
 
 
 def execute_db(query: str, args=None):
-    """Execute database command"""
+    """Execute database command and return the affected row count."""
     db = get_db()
-    db.execute(query, args or [])
+    cur = db.execute(query, args or [])
     db.commit()
+    return cur.rowcount
 
 
 def close_db(error):
@@ -170,6 +172,27 @@ def ensure_db():
         )
     """)
 
+    # Security profiles table (elite_pro per-link DDoS thresholds)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS security_profiles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            profile_name TEXT NOT NULL,
+            requests_per_ip_per_minute INTEGER DEFAULT 60,
+            requests_per_ip_per_hour INTEGER DEFAULT 1000,
+            requests_per_link_per_minute INTEGER DEFAULT 500,
+            burst_threshold INTEGER DEFAULT 100,
+            suspicious_threshold INTEGER DEFAULT 10,
+            ddos_threshold INTEGER DEFAULT 50,
+            rapid_click_limit REAL DEFAULT 0.3,
+            health_kill_switch INTEGER DEFAULT 5,
+            detection_window_minutes INTEGER DEFAULT 5,
+            is_default INTEGER DEFAULT 0,
+            created_at TEXT DEFAULT (datetime('now')),
+            FOREIGN KEY(user_id) REFERENCES users(id)
+        )
+    """)
+
     # DDoS Events table
     conn.execute("""
         CREATE TABLE IF NOT EXISTS ddos_events (
@@ -204,6 +227,7 @@ def ensure_db():
     ensure_column("users", "premium_expires_at", "premium_expires_at TEXT")
     ensure_column("links", "expires_at", "expires_at TEXT")
     ensure_column("links", "max_clicks", "max_clicks INTEGER")
+    ensure_column("links", "security_profile_id", "security_profile_id INTEGER")
 
     # Ensure users webhook columns (#97)
     ensure_column("users", "ddos_webhook_url", "ddos_webhook_url TEXT")
@@ -326,69 +350,57 @@ def save_user_preferences(user_id, preferences):
     )
 
 
-def get_user_webhook_config(user_id):
-    """Return non-sensitive webhook settings for display/API responses."""
-    row = query_db(
-        "SELECT ddos_webhook_url, ddos_webhook_enabled, "
-        "CASE WHEN ddos_webhook_secret IS NOT NULL AND ddos_webhook_secret != '' THEN 1 ELSE 0 END AS has_secret "
-        "FROM users WHERE id = ?",
-        [user_id],
-        one=True,
+def retention_cutoff(user_id):
+    """Return the oldest retained visit timestamp, or None for forever.
+
+    Users without a saved preferences row use the default retention.
+    A retention of 0 or less means keep visits forever. The cutoff uses
+    the space-separated format SQLite's datetime('now') produces.
+    """
+    if not user_id:
+        return None
+    retention = int(get_user_preferences(user_id)["analytics_retention"])
+    if retention <= 0:
+        return None
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(
+        days=retention
     )
-    if row is None:
-        return {"url": "", "enabled": False, "has_secret": False}
-    return {
-        "url": row["ddos_webhook_url"] or "",
-        "enabled": bool(row["ddos_webhook_enabled"]),
-        "has_secret": bool(row["has_secret"]),
-    }
+    return cutoff.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def get_user_webhook_delivery_config(user_id):
-    """Internal helper returning decrypted webhook settings for event delivery."""
-    from webhook_alerts import decrypt_webhook_secret
+def visit_retention_clause(user_id, column="ts"):
+    """Return an SQL fragment and params keeping only retained visits.
 
-    row = query_db(
-        "SELECT membership_tier, ddos_webhook_url, ddos_webhook_secret, ddos_webhook_enabled "
-        "FROM users WHERE id = ?",
-        [user_id],
-        one=True,
-    )
-    if row is None:
-        return None
-    if row["membership_tier"] != "elite_pro" or not row["ddos_webhook_enabled"]:
-        return None
-    url = (row["ddos_webhook_url"] or "").strip()
-    secret = decrypt_webhook_secret(row["ddos_webhook_secret"] or "")
-    if not url or not secret:
-        return None
-    return {"url": url, "secret": secret}
+    Stored timestamps may use a 'T' separator while the cutoff uses a
+    space, so both sides are normalized before comparing; otherwise a
+    visit on the cutoff date could be dropped up to a day early.
+    """
+    cutoff = retention_cutoff(user_id)
+    if cutoff is None:
+        return "", []
+    return f" AND substr(replace({column}, 'T', ' '), 1, 19) >= ?", [cutoff]
 
 
-def save_user_webhook_config(user_id, *, url=None, enabled=None, secret=None):
-    """Update one or more DDoS webhook settings for a user."""
-    fields = []
-    args = []
-    if url is not None:
-        fields.append("ddos_webhook_url = ?")
-        args.append(url)
-    if enabled is not None:
-        fields.append("ddos_webhook_enabled = ?")
-        args.append(1 if enabled else 0)
-    if secret is not None:
-        from webhook_alerts import encrypt_webhook_secret
-        fields.append("ddos_webhook_secret = ?")
-        args.append(encrypt_webhook_secret(secret) if secret else "")
-    if not fields:
-        return
-    args.append(user_id)
-    execute_db(f"UPDATE users SET {', '.join(fields)} WHERE id = ?", args)
+def prune_expired_visits(user_id=None):
+    """Delete visits older than each owner's analytics retention.
 
+    A retention of 0 or less means keep visits forever, and users
+    without a saved preferences row fall back to the default retention.
+    With no user_id, every link owner is pruned. Returns the number of
+    visits deleted.
+    """
+    if user_id is None:
+        rows = query_db(
+            "SELECT DISTINCT user_id FROM links WHERE user_id IS NOT NULL"
+        )
+        return sum(prune_expired_visits(row["user_id"]) for row in rows)
 
-def delete_user_webhook_config(user_id):
-    """Remove a user's DDoS webhook configuration."""
-    execute_db(
-        "UPDATE users SET ddos_webhook_url = NULL, ddos_webhook_secret = NULL, "
-        "ddos_webhook_enabled = 0 WHERE id = ?",
-        [user_id],
+    cutoff = retention_cutoff(user_id)
+    if cutoff is None:
+        return 0
+    return execute_db(
+        "DELETE FROM visits "
+        "WHERE substr(replace(ts, 'T', ' '), 1, 19) < ? AND link_id IN "
+        "(SELECT id FROM links WHERE user_id = ?)",
+        [cutoff, user_id],
     )

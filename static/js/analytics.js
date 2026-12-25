@@ -6,8 +6,19 @@ function exportToExcel() {
     exportBtn.innerHTML = '<i class="bi bi-hourglass-split me-2"></i>Generating Excel...';
     exportBtn.disabled = true;
 
-    // Trigger Excel download
-    window.location.href = '/analytics-overview/export-excel';
+    // Trigger Excel download preserving active overview query filters
+    const params = new URLSearchParams(window.location.search);
+    const exportParams = new URLSearchParams();
+    for (const key of ['q', 'state', 'behavior_rule']) {
+        const value = params.get(key);
+        if (value) {
+            exportParams.set(key, value);
+        }
+    }
+    const qs = exportParams.toString();
+    window.location.href = qs
+        ? `/analytics-overview/export-excel?${qs}`
+        : '/analytics-overview/export-excel';
 
     // Reset button after a short delay
     setTimeout(() => {

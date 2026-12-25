@@ -45,14 +45,6 @@ class PauseAndEditLinkTests(unittest.TestCase):
         self.client = self.flask_app.test_client()
 
         conn = self._conn()
-        # Fresh schema does not create these legacy columns/tables; mirror production.
-        cols = [r[1] for r in conn.execute("PRAGMA table_info(links)")]
-        if "security_profile_id" not in cols:
-            conn.execute("ALTER TABLE links ADD COLUMN security_profile_id INTEGER")
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS security_profiles (id INTEGER PRIMARY KEY AUTOINCREMENT, "
-            "user_id INTEGER NOT NULL, profile_name TEXT NOT NULL, is_default INTEGER DEFAULT 0)"
-        )
         for name, tier in (("alice", "elite_pro"), ("bob", "free"), ("carol", "elite")):
             conn.execute(
                 "INSERT INTO users (username, email, password_hash, membership_tier) VALUES (?, ?, ?, ?)",

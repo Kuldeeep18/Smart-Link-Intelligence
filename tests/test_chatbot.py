@@ -72,6 +72,35 @@ class ChatbotTests(unittest.TestCase):
         self.assertEqual(ok_resp.status_code, 200)
         self.assertIn("response", ok_resp.get_json())
 
+    def test_chat_malformed_json_and_non_dict_payloads_return_400(self):
+        bad_raw_payloads = [
+            "{bad json",
+            "[]",
+            '["hi"]',
+            '"hello"',
+            "123",
+            "true",
+            "null",
+        ]
+        for raw in bad_raw_payloads:
+            resp = self.client.post(
+                "/chat",
+                data=raw,
+                content_type="application/json",
+            )
+            self.assertEqual(resp.status_code, 400, msg=f"Failed for payload: {raw}")
+            self.assertIn("error", resp.get_json())
+
+    def test_chat_message_length_and_whitespace_edges(self):
+        for msg in ("", "   ", "\n\t  ", "a" * 1001):
+            resp = self.client.post("/chat", json={"message": msg})
+            self.assertEqual(resp.status_code, 400, msg=f"Failed for len={len(msg)}")
+            self.assertIn("error", resp.get_json())
+
+        boundary_resp = self.client.post("/chat", json={"message": "  " + ("x" * 998) + "  "})
+        self.assertEqual(boundary_resp.status_code, 200)
+        self.assertIn("response", boundary_resp.get_json())
+
 
 if __name__ == "__main__":
     unittest.main()

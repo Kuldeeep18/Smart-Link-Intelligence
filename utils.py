@@ -276,8 +276,13 @@ def evaluate_state(link_id: int, now: datetime, rules: dict = None) -> str:
     return "Active"
 
 
-def trust_score(link_id: int) -> int:
-    """Calculate trust score for a link"""
+def trust_score(link_id: int, cutoff=None) -> int:
+    """Calculate trust score for a link, optionally within retention."""
+    clause = ""
+    params = [link_id]
+    if cutoff is not None:
+        clause = " AND substr(replace(ts, 'T', ' '), 1, 19) >= ?"
+        params.append(cutoff)
     metrics = query_db(
         """
         SELECT
@@ -285,8 +290,8 @@ def trust_score(link_id: int) -> int:
             SUM(is_suspicious) AS suspicious,
             SUM(CASE WHEN behavior = 'Highly engaged' THEN 1 ELSE 0 END) AS engaged
         FROM visits WHERE link_id = ?
-        """,
-        [link_id],
+        """ + clause,
+        params,
         one=True,
     )
     total = metrics["total"] or 0

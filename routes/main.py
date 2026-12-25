@@ -7,7 +7,7 @@ import os
 from flask import Blueprint, render_template, request, redirect, url_for, g, jsonify, session, flash, send_file, current_app, abort
 from datetime import datetime
 from decorators import login_required
-from database import query_db
+from database import query_db, get_user_preferences
 from config import MEMBERSHIP_TIERS, USER_SESSION_KEY
 from chatbot import get_chat_response
 
@@ -107,7 +107,8 @@ def index():
                            new_link=new_link,
                            tier_info=tier_info,
                            link_count=link_count,
-                           user_tier=user_tier)
+                           user_tier=user_tier,
+                           preferences=get_user_preferences(g.user["id"]))
 
 
 @main_bp.route("/terms")
@@ -126,6 +127,17 @@ def documentation():
 def contact():
     """Handle contact form submissions"""
     try:
+        from rate_limiter import enforce_auth_rate_limit
+
+        email = request.form.get("email", "").strip().lower()
+        limited = enforce_auth_rate_limit(
+            "contact",
+            identifier=email or None,
+            json_only=True,
+        )
+        if limited is not None:
+            return limited
+
         name = request.form.get("name", "").strip()
         email = request.form.get("email", "").strip()
         subject = request.form.get("subject", "").strip()
@@ -156,26 +168,35 @@ def contact():
         return jsonify({"success": False, "message": "An error occurred. Please try again later."}), 500
 
 
+MAX_MESSAGE_LENGTH = 1000
+
 @main_bp.route("/chat", methods=["POST"])
 def chat():
     """AI Chat endpoint"""
     # Import here to avoid circular imports
     from admin_panel import track_user_activity
-    
-    data = request.get_json(silent=True) or {}
+
+    data = request.get_json(silent=True)
     if not isinstance(data, dict):
-        return jsonify({"error": "Invalid request payload"}), 400
+        return jsonify({"error": "Invalid JSON payload; expected an object"}), 400
+
     message = data.get("message")
-    if not isinstance(message, str) or not message.strip():
+    if not isinstance(message, str):
+        return jsonify({"error": "Message must be a string"}), 400
+
+    message = message.strip()
+    if not message:
         return jsonify({"error": "Message must be a non-empty string"}), 400
-    message = message.strip()[:500]
-    
+
+    if len(message) > MAX_MESSAGE_LENGTH:
+        return jsonify({"error": f"Message must be at most {MAX_MESSAGE_LENGTH} characters"}), 400
+
     response = get_chat_response(message)
-    
+
     # Track AI chat activity
-    if g.user:
+    if getattr(g, "user", None):
         track_user_activity(g.user["id"], "use_ai_chat", "Interacted with AI chatbot")
-        
+
     return jsonify({"response": response})
 
 

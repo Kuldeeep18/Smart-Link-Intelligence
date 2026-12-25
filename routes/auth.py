@@ -8,12 +8,21 @@ import sqlite3
 from datetime import datetime, timedelta
 from flask import Blueprint, render_template, request, redirect, url_for, flash, session, jsonify, g, current_app
 from werkzeug.security import generate_password_hash, check_password_hash
-from database import query_db, execute_db
+from database import query_db, execute_db, get_user_preferences
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
 from config import USER_SESSION_KEY
 from utils import send_email, validate_password_strength
 
 auth_bp = Blueprint('auth', __name__)
+
+
+def send_optional_email(user_id, to_email, subject, html_content):
+    """Send a non-security email only if the user opted in to them."""
+    if not get_user_preferences(user_id)["email_notifications"]:
+        return False
+    send_email(to_email=to_email, subject=subject, html_content=html_content)
+    return True
+
 
 def validate_password(password):
     """Validate password strength and return a list of errors."""
@@ -75,6 +84,17 @@ def verify_password_reset_token(token):
 def signup():
     """User registration"""
     if request.method == "POST":
+        from rate_limiter import enforce_auth_rate_limit
+
+        email_raw = (request.form.get("email") or "").strip().lower()
+        limited = enforce_auth_rate_limit(
+            "signup",
+            identifier=email_raw or None,
+            template="signup.html",
+        )
+        if limited is not None:
+            return limited
+
         username = (request.form.get("username") or "").strip()
         password = (request.form.get("password") or "").strip()
         confirm_password = (request.form.get("confirm_password") or "").strip()
@@ -134,23 +154,22 @@ def signup():
                 [username_lower, email, generate_password_hash(password)],
             )
             
-            # Send Welcome Email
+            user = query_db("SELECT id FROM users WHERE username = ?", [username_lower], one=True)
+
             html_content = render_template(
                 "emails/welcome.html",
                 username=username,
                 host_url=request.host_url,
                 current_year=datetime.now().year
             )
-
-            # Send Welcome Email
-            send_email(
+            send_optional_email(
+                user["id"],
                 to_email=email,
                 subject="Welcome to Smart Link Intelligence!",
                 html_content=html_content
             )
-            
+
             # Log the user in automatically
-            user = query_db("SELECT id FROM users WHERE username = ?", [username_lower], one=True)
             session[USER_SESSION_KEY] = user["id"]
             
             # Track user registration activity
@@ -233,7 +252,22 @@ def check_availability():
 def login():
     """User login"""
     if request.method == "POST":
+        from rate_limiter import (
+            clear_auth_account,
+            enforce_auth_rate_limit,
+            record_auth_failure,
+        )
+
         username_or_email = (request.form.get("username") or "").strip()
+        limited = enforce_auth_rate_limit(
+            "login",
+            identifier=username_or_email.lower() or None,
+            template="login.html",
+            record_account=False,
+        )
+        if limited is not None:
+            return limited
+
         password = (request.form.get("password") or "").strip()
         remember_me = request.form.get("remember_me") == "on"
 
@@ -266,6 +300,7 @@ def login():
             email = username_or_email.lower()
             user = query_db("SELECT * FROM users WHERE email = ?", [email], one=True)
             if not user:
+                record_auth_failure("login", username_or_email)
                 flash("No account found with this email address", "danger")
                 return render_template("login.html")
         else:
@@ -273,15 +308,18 @@ def login():
             username = username_or_email.lower()
             user = query_db("SELECT * FROM users WHERE username = ?", [username], one=True)
             if not user:
+                record_auth_failure("login", username_or_email)
                 flash("No account found with this username", "danger")
                 return render_template("login.html")
 
         # Validate password
         if not check_password_hash(user["password_hash"], password):
+            record_auth_failure("login", username_or_email)
             flash("Incorrect password", "danger")
             return render_template("login.html")
 
         # Login successful
+        clear_auth_account("login", username_or_email, user["username"], user["email"])
         session[USER_SESSION_KEY] = user["id"]
         
         # Track user login activity
@@ -312,7 +350,16 @@ def logout():
 @auth_bp.route("/forgot-password", methods=["GET", "POST"])
 def forgot_password():
     if request.method == "POST":
+        from rate_limiter import enforce_auth_rate_limit
+
         email = request.form.get("email", "").strip().lower()
+        limited = enforce_auth_rate_limit(
+            "forgot_password",
+            identifier=email or None,
+            template="forgot_password.html",
+        )
+        if limited is not None:
+            return limited
 
         user = query_db(
             "SELECT * FROM users WHERE email = ?",
@@ -357,6 +404,17 @@ def forgot_password():
 
 @auth_bp.route("/reset-password/<token>", methods=["GET", "POST"])
 def reset_password(token):
+    if request.method == "POST":
+        from rate_limiter import enforce_auth_rate_limit
+
+        limited = enforce_auth_rate_limit(
+            "reset_password",
+            template="reset_password.html",
+            template_context={"token": token},
+        )
+        if limited is not None:
+            return limited
+
     user = verify_password_reset_token(token)
 
     if not user:
