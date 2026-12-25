@@ -1,3 +1,4 @@
+
 """Regression tests for GET /analytics-overview/export-excel (#132)."""
 
 import os
@@ -6,8 +7,6 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from contextlib import closing
-
-from flask import Flask, g, session
 
 from flask import Flask, g, session
 
@@ -27,10 +26,6 @@ class AnalyticsOverviewExcelExportTests(unittest.TestCase):
         database.ensure_db()
 
         with closing(sqlite3.connect(db_path)) as db:
-            db.executescript("""
-                # Keep the existing SQL statements here unchanged.
-            """)
-            db.commit()
             db.executescript("""
                 INSERT INTO users (id, username, password_hash)
                     VALUES (1, 'owner', 'hash'), (2, 'other', 'hash');
