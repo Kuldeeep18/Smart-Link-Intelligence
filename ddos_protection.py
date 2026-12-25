@@ -1,8 +1,9 @@
 # DDoS Protection System
+import os
 import sqlite3
 import time
 from datetime import datetime, timedelta
-from collections import defaultdict
+from collections import OrderedDict
 import threading
 import hashlib
 import math
@@ -10,7 +11,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 from functools import wraps
 from database import query_db, execute_db
 from config import DATABASE, MEMBERSHIP_TIERS
-from utils import hash_value
+from utils import hash_value, _env_int
 
 # Create Blueprint for DDoS protection routes
 ddos_bp = Blueprint('ddos', __name__, url_prefix='/ddos-protection')
@@ -144,7 +145,7 @@ class DDoSProtection:
     multiple gunicorn workers, each worker maintains independent counters.
     """
 
-    def __init__(self, database_path):
+    def __init__(self, database_path, max_cache_keys=None, cleanup_interval_seconds=60):
         self.db_path = database_path
         self.rate_limits = {
             'requests_per_ip_per_minute': 60,
@@ -157,8 +158,16 @@ class DDoSProtection:
             'health_kill_switch': 20,
             'detection_window_minutes': 5,
         }
-        
-        self.request_cache = defaultdict(list)
+
+        resolved_max = (
+            max_cache_keys
+            if max_cache_keys is not None
+            else _env_int("DDOS_REQUEST_CACHE_MAX_KEYS", 10000, minimum=1)
+        )
+        self._max_cache_keys = max(1, int(resolved_max))
+        self._cleanup_interval = timedelta(seconds=max(1, int(cleanup_interval_seconds)))
+        self._last_cleanup = datetime.utcnow()
+        self.request_cache = OrderedDict()
         self._cache_lock = threading.Lock()
         
     def get_link_rules(self, link_id):
@@ -199,12 +208,15 @@ class DDoSProtection:
 
         violation = None
         with self._cache_lock:
-            # Clean old entries
-            self._cleanup_cache(now)
-
-            # Check IP-based rate limits
+            # Prune only this IP's bucket on access; run global/bounded eviction periodically or when over cap
             cache_key = f"ip_{ip_address}"
-            ip_requests = self.request_cache[cache_key]
+            hour_ago = now - timedelta(hours=1)
+            ip_requests = [
+                req for req in self.request_cache.get(cache_key, [])
+                if req > hour_ago
+            ]
+            if cache_key in self.request_cache:
+                self.request_cache.move_to_end(cache_key)
 
             # Count requests in last minute
             minute_ago = now - timedelta(minutes=1)
@@ -214,9 +226,7 @@ class DDoSProtection:
 
             if violation is None:
                 # Count requests in last hour
-                hour_ago = now - timedelta(hours=1)
-                hourly_requests = [req for req in ip_requests if req > hour_ago]
-                if len(hourly_requests) > rules['requests_per_ip_per_hour']:
+                if len(ip_requests) > rules['requests_per_ip_per_hour']:
                     violation = ('hourly_rate_limit', 2, 'rate_limited')
 
             if violation is None:
@@ -229,6 +239,21 @@ class DDoSProtection:
             if violation is None:
                 # Add current request to cache
                 ip_requests.append(now)
+                self.request_cache[cache_key] = ip_requests
+                self.request_cache.move_to_end(cache_key)
+            elif ip_requests:
+                self.request_cache[cache_key] = ip_requests
+            else:
+                self.request_cache.pop(cache_key, None)
+
+            if now - self._last_cleanup >= self._cleanup_interval:
+                self._cleanup_cache(now, max_probe=256)
+                self._last_cleanup = now
+
+            if len(self.request_cache) > self._max_cache_keys:
+                self._cleanup_cache(now, max_probe=64)
+                while len(self.request_cache) > self._max_cache_keys:
+                    self.request_cache.popitem(last=False)
 
         if violation is not None:
             event_type, severity, status = violation
@@ -342,16 +367,18 @@ class DDoSProtection:
         
         return False, 'normal'
     
-    def _cleanup_cache(self, now):
-        """Clean old entries from request cache"""
+    def _cleanup_cache(self, now, max_probe=None):
+        """Clean expired entries from request cache (bounded when max_probe is set)."""
         cutoff = now - timedelta(hours=1)
-        for key in list(self.request_cache.keys()):
-            self.request_cache[key] = [
-                req for req in self.request_cache[key] 
-                if req > cutoff
-            ]
-            if not self.request_cache[key]:
-                del self.request_cache[key]
+        keys = list(self.request_cache.keys())
+        if max_probe is not None:
+            keys = keys[:max_probe]
+        for key in keys:
+            kept = [req for req in self.request_cache.get(key, []) if req > cutoff]
+            if kept:
+                self.request_cache[key] = kept
+            else:
+                self.request_cache.pop(key, None)
     
     def _log_ddos_event(self, link_id, event_type, severity, ip_address=None):
         """Log DDoS event to database"""

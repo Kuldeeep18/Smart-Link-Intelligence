@@ -4,16 +4,19 @@ Geolocation, device detection, email, and other utility functions
 """
 
 import hashlib
+import ipaddress
 import logging
 import os
 import re
 import string
+import threading
+import time
 import uuid
 import smtplib
 import requests
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
-from collections import Counter
+from collections import Counter, OrderedDict
 from email.message import EmailMessage
 from flask import request, session
 import config
@@ -350,9 +353,119 @@ def detect_device(user_agent: str) -> str:
         return "Desktop"
 
 
-# Simple in-memory cache for geolocation (IP -> dict)
-# In production, use Redis or database
-geo_cache = {}
+class BoundedTTLCache:
+    """Thread-safe, bounded LRU + TTL in-memory cache backed by OrderedDict."""
+
+    def __init__(self, max_keys: int = 2048, ttl_seconds: float = 3600.0, clock=None):
+        self._max_keys = max(1, int(max_keys))
+        self._ttl_seconds = max(0.0, float(ttl_seconds))
+        self._clock = clock or time.monotonic
+        self._lock = threading.Lock()
+        self._entries: OrderedDict[str, tuple[float, object]] = OrderedDict()
+
+    def _evict_expired_head_locked(self, now: float, max_probe: int = 64) -> None:
+        expired = []
+        for idx, (key, (expires_at, _)) in enumerate(self._entries.items()):
+            if idx >= max_probe:
+                break
+            if now >= expires_at:
+                expired.append(key)
+        for key in expired:
+            self._entries.pop(key, None)
+
+    def get(self, key: str, default=None):
+        now = self._clock()
+        with self._lock:
+            item = self._entries.get(key)
+            if item is None:
+                return default
+            expires_at, value = item
+            if now >= expires_at:
+                self._entries.pop(key, None)
+                return default
+            self._entries.move_to_end(key)
+            return value.copy() if isinstance(value, dict) else value
+
+    def set(self, key: str, value) -> None:
+        now = self._clock()
+        expires_at = now + self._ttl_seconds
+        stored = value.copy() if isinstance(value, dict) else value
+        with self._lock:
+            if key in self._entries:
+                self._entries[key] = (expires_at, stored)
+                self._entries.move_to_end(key)
+            else:
+                self._entries[key] = (expires_at, stored)
+            if len(self._entries) > self._max_keys:
+                self._evict_expired_head_locked(now)
+            while len(self._entries) > self._max_keys:
+                self._entries.popitem(last=False)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._entries.clear()
+
+    def __contains__(self, key: str) -> bool:
+        return self.get(key) is not None
+
+    def __getitem__(self, key: str):
+        value = self.get(key)
+        if value is None:
+            raise KeyError(key)
+        return value
+
+    def __setitem__(self, key: str, value) -> None:
+        self.set(key, value)
+
+    def __len__(self) -> int:
+        now = self._clock()
+        with self._lock:
+            expired = [k for k, (exp, _) in self._entries.items() if now >= exp]
+            for k in expired:
+                self._entries.pop(k, None)
+            return len(self._entries)
+
+
+# Bounded, thread-safe TTL caches for geolocation and ISP lookups
+geo_cache = BoundedTTLCache(
+    max_keys=_env_int("GEO_CACHE_MAX_KEYS", 2048, minimum=1),
+    ttl_seconds=_env_int("GEO_CACHE_TTL_SECONDS", 3600, minimum=1),
+)
+isp_cache = BoundedTTLCache(
+    max_keys=_env_int("ISP_CACHE_MAX_KEYS", 2048, minimum=1),
+    ttl_seconds=_env_int("ISP_CACHE_TTL_SECONDS", 3600, minimum=1),
+)
+_public_ip_cache = BoundedTTLCache(
+    max_keys=4,
+    ttl_seconds=_env_int("PUBLIC_IP_CACHE_TTL_SECONDS", 300, minimum=1),
+)
+
+
+def _parse_ip_address(ip: str):
+    """Parse and validate an IPv4/IPv6 address, returning None for non-IP strings."""
+    if not isinstance(ip, str):
+        return None
+    candidate = ip.strip()
+    if not candidate:
+        return None
+    try:
+        return ipaddress.ip_address(candidate)
+    except ValueError:
+        return None
+
+
+def _resolve_public_ip():
+    """Return a validated global public IP via cache or get_public_ip_fallback()."""
+    cached = _public_ip_cache.get("self")
+    if cached:
+        return cached
+    public_ip = get_public_ip_fallback()
+    ip_obj = _parse_ip_address(public_ip)
+    if ip_obj is not None and ip_obj.is_global:
+        normalized = str(ip_obj)
+        _public_ip_cache.set("self", normalized)
+        return normalized
+    return None
 
 
 def get_client_ip():
@@ -388,26 +501,36 @@ def get_public_ip_fallback():
 
 
 def get_api_location(ip: str) -> dict:
-    """Get location data from ip-api.com with caching"""
-    
-    # Handle private IPs by trying to resolve public IP (for dev/testing)
-    if not ip or ip == "unknown" or ip.startswith("127.") or ip.startswith("192.168.") or ip.startswith("10."):
-        print(f"Private IP detected ({ip}). Attempting to fetch public IP for geolocation...", flush=True)
-        public_ip = get_public_ip_fallback()
+    """Get location data from IP2Location / ip-api.com with bounded TTL caching."""
+    ip_obj = _parse_ip_address(ip)
+    if ip_obj is None:
+        return {'status': 'fail'}
+
+    canonical_ip = str(ip_obj)
+
+    # Check cache before resolving non-global fallback so repeated calls per click are deduplicated
+    cached = geo_cache.get(canonical_ip)
+    if cached is not None:
+        return cached
+
+    lookup_ip = canonical_ip
+    if not ip_obj.is_global:
+        print(f"Private IP detected ({canonical_ip}). Attempting to fetch public IP for geolocation...", flush=True)
+        public_ip = _resolve_public_ip()
         if public_ip:
-            print(f"Using public IP {public_ip} instead of {ip}", flush=True)
-            ip = public_ip
+            print(f"Using public IP {public_ip} instead of {canonical_ip}", flush=True)
+            lookup_ip = public_ip
+            cached_public = geo_cache.get(lookup_ip)
+            if cached_public is not None:
+                geo_cache.set(canonical_ip, cached_public)
+                return cached_public
         else:
             return {'status': 'private'}
-    
-    # Check cache
-    if ip in geo_cache:
-        return geo_cache[ip]
-    
+
     # Priority 1: IP2Location.io
     try:
         api_key = os.environ.get("IP2LOCATION_API_KEY", "E7A157580629094000305F862A145025")
-        url = f"https://api.ip2location.io/?key={api_key}&ip={ip}&format=json"
+        url = f"https://api.ip2location.io/?key={api_key}&ip={lookup_ip}&format=json"
         response = requests.get(url, timeout=3)
         
         if response.status_code == 200:
@@ -425,7 +548,9 @@ def get_api_location(ip: str) -> dict:
                     'isp': data.get('isp'),
                     'org': data.get('as')
                 }
-                geo_cache[ip] = mapped_data
+                geo_cache.set(lookup_ip, mapped_data)
+                if canonical_ip != lookup_ip:
+                    geo_cache.set(canonical_ip, mapped_data)
                 return mapped_data
     except Exception as e:
         print(f"IP2Location error: {e}")
@@ -433,14 +558,16 @@ def get_api_location(ip: str) -> dict:
 
     # Priority 2: ip-api.com (Fallback)
     try:
-        response = requests.get(f"http://ip-api.com/json/{ip}?fields=status,message,country,countryCode,region,regionName,city,zip,lat,lon,timezone,isp,org,as", timeout=2)
+        response = requests.get(f"http://ip-api.com/json/{lookup_ip}?fields=status,message,country,countryCode,region,regionName,city,zip,lat,lon,timezone,isp,org,as", timeout=2)
         if response.status_code == 200:
             data = response.json()
-            if data['status'] == 'success':
-                geo_cache[ip] = data
+            if data.get('status') == 'success':
+                geo_cache.set(lookup_ip, data)
+                if canonical_ip != lookup_ip:
+                    geo_cache.set(canonical_ip, data)
                 return data
     except Exception as e:
-        print(f"API Geolocation error for {ip}: {e}")
+        print(f"API Geolocation error for {lookup_ip}: {e}")
         
     return {'status': 'fail'}
 
@@ -871,27 +998,40 @@ def normalize_isp(isp_name: str) -> str:
 
 
 def get_isp_info(ip: str) -> dict:
-    """Get ISP and hostname via DNS reverse lookup and API fallback"""
+    """Get ISP and hostname via DNS reverse lookup and API fallback with bounded TTL caching."""
     result = {
         'isp': 'Unknown',
         'hostname': 'Unknown',
         'org': 'Unknown'
     }
-    
-    if not ip or ip == "unknown" or ip.startswith("127.") or ip.startswith("192.168.") or ip.startswith("10."):
-        # Try to get public IP for dev mode to show real ISP
-        public_ip = get_public_ip_fallback()
+
+    ip_obj = _parse_ip_address(ip)
+    if ip_obj is None:
+        return result
+
+    canonical_ip = str(ip_obj)
+    cached = isp_cache.get(canonical_ip)
+    if cached is not None:
+        return cached
+
+    lookup_ip = canonical_ip
+    if not ip_obj.is_global:
+        public_ip = _resolve_public_ip()
         if public_ip:
-            ip = public_ip
+            lookup_ip = public_ip
+            cached_public = isp_cache.get(lookup_ip)
+            if cached_public is not None:
+                isp_cache.set(canonical_ip, cached_public)
+                return cached_public
         else:
             result['isp'] = 'Local Network'
             result['hostname'] = 'localhost'
             return result
-    
+
     # Try DNS reverse lookup for hostname
     try:
         import socket
-        hostname = socket.gethostbyaddr(ip)[0]
+        hostname = socket.gethostbyaddr(lookup_ip)[0]
         result['hostname'] = hostname
         
         # Extract potential ISP from hostname
@@ -904,7 +1044,7 @@ def get_isp_info(ip: str) -> dict:
     # Try ip-api.com for accurate ISP info
     try:
         import requests
-        response = requests.get(f"http://ip-api.com/json/{ip}?fields=isp,org,as", timeout=2)
+        response = requests.get(f"http://ip-api.com/json/{lookup_ip}?fields=isp,org,as", timeout=2)
         if response.status_code == 200:
             data = response.json()
             if data.get('isp'):
@@ -913,5 +1053,9 @@ def get_isp_info(ip: str) -> dict:
                 result['org'] = data['org']
     except Exception:
         pass
-    
+
+    isp_cache.set(lookup_ip, result)
+    if canonical_ip != lookup_ip:
+        isp_cache.set(canonical_ip, result)
+
     return result
