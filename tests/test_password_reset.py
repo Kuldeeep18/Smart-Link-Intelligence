@@ -178,6 +178,88 @@ class TestPasswordReset(unittest.TestCase):
 
         self.assertEqual(new_login.status_code, 302)
 
+    def _get_reset_token(self):
+        with patch("routes.auth.send_email") as mock_email:
+            self.client.post(
+                "/forgot-password",
+                data={"email": "test@example.com"}
+            )
+            email_html = mock_email.call_args.args[2]
+
+        match = re.search(
+            r"/reset-password/([^\"'\s<]+)",
+            email_html
+        )
+        self.assertIsNotNone(match)
+        return match.group(1)
+
+    def test_weak_password_rejected_on_reset(self):
+
+        token = self._get_reset_token()
+
+        response = self.client.post(
+            f"/reset-password/{token}",
+            data={
+                "password": "weak",
+                "confirm_password": "weak"
+            }
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            b"Password must be at least 8 characters long",
+            response.data
+        )
+
+        # Old password must still work
+        old_login = self.client.post(
+            "/login",
+            data={
+                "username": "testuser",
+                "password": "OldPassword1!"
+            }
+        )
+
+        self.assertEqual(old_login.status_code, 302)
+
+    def test_password_reset_strips_surrounding_spaces(self):
+
+        token = self._get_reset_token()
+
+        response = self.client.post(
+            f"/reset-password/{token}",
+            data={
+                "password": "  NewPassword2!  ",
+                "confirm_password": "  NewPassword2!  "
+            }
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/login", response.location)
+
+        # Logging in without spaces must work
+        login_without_spaces = self.client.post(
+            "/login",
+            data={
+                "username": "testuser",
+                "password": "NewPassword2!"
+            }
+        )
+
+        self.assertEqual(login_without_spaces.status_code, 302)
+
+        # Logging in with leading and trailing spaces must also work
+        self.client.get("/logout")
+        login_with_spaces = self.client.post(
+            "/login",
+            data={
+                "username": "testuser",
+                "password": "  NewPassword2!  "
+            }
+        )
+
+        self.assertEqual(login_with_spaces.status_code, 302)
+
 
 if __name__ == "__main__":
     unittest.main()
