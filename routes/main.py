@@ -65,10 +65,11 @@ def index():
     links = query_db(
         """
         SELECT id, code, primary_url, returning_url, cta_url,
-               behavior_rule, state, created_at
+               behavior_rule, state, created_at,
+               COALESCE(manually_paused, 0) AS manually_paused
         FROM links
         WHERE user_id = ?
-        ORDER BY created_at DESC
+        ORDER BY created_at DESC, id DESC
         """,
         [g.user["id"]],
     )
