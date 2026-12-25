@@ -147,6 +147,87 @@
           </form>
         </div>
       </div>
+
+      <!-- API Keys -->
+      <div class="card shadow-sm border-0 mb-4" id="apiKeysCard">
+        <div class="card-header bg-dark text-white">
+          <h5 class="mb-0">
+            <i class="bi bi-key me-2"></i>REST API v1 Keys
+          </h5>
+        </div>
+        <div class="card-body p-4">
+          {% if new_api_key %}
+          <div class="alert alert-warning d-flex flex-column gap-2" role="alert">
+            <div>
+              <strong>New API Key ({{ new_api_key.name }}):</strong> Copy this token now. For security, it will never be shown again.
+            </div>
+            <div class="input-group">
+              <input type="text" class="form-control font-monospace" id="newApiKeyToken" value="{{ new_api_key.token }}" readonly>
+              <button type="button" class="btn btn-outline-dark" id="copyApiKeyBtn" onclick="copyNewApiKey()">
+                <i class="bi bi-clipboard me-1"></i>Copy
+              </button>
+            </div>
+          </div>
+          {% endif %}
+
+          <form method="POST" action="{{ url_for('user.create_api_key') }}" class="row g-2 align-items-end mb-4">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <div class="col-sm-8">
+              <label for="apiKeyName" class="form-label">Key Name</label>
+              <input type="text" class="form-control" id="apiKeyName" name="name" maxlength="64" placeholder="e.g. CI Automation" required>
+            </div>
+            <div class="col-sm-4 d-grid">
+              <button type="submit" class="btn btn-primary">
+                <i class="bi bi-plus-circle me-1"></i>Create API Key
+              </button>
+            </div>
+          </form>
+
+          {% if api_keys %}
+          <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Prefix</th>
+                  <th>Created</th>
+                  <th>Last Used</th>
+                  <th>Status</th>
+                  <th class="text-end">Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for key in api_keys %}
+                <tr>
+                  <td>{{ key.name }}</td>
+                  <td><code>{{ key.key_prefix }}...</code></td>
+                  <td class="small text-muted">{{ key.created_at[:10] if key.created_at else '-' }}</td>
+                  <td class="small text-muted">{{ key.last_used_at[:10] if key.last_used_at else 'Never' }}</td>
+                  <td>
+                    {% if key.revoked_at %}
+                    <span class="badge bg-secondary">Revoked</span>
+                    {% else %}
+                    <span class="badge bg-success">Active</span>
+                    {% endif %}
+                  </td>
+                  <td class="text-end">
+                    {% if not key.revoked_at %}
+                    <form method="POST" action="{{ url_for('user.revoke_api_key', key_id=key.id) }}" class="d-inline">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <button type="submit" class="btn btn-sm btn-outline-danger">Revoke</button>
+                    </form>
+                    {% endif %}
+                  </td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% else %}
+          <p class="text-muted small mb-0">No API keys created yet. Generate one above to authenticate requests to <code>/api/v1/*</code>.</p>
+          {% endif %}
+        </div>
+      </div>
     </div>
 
     <!-- Account Stats & Actions -->
@@ -284,4 +365,15 @@
 </div>
 
 <script src="{{ url_for('static', filename='js/settings.js') }}"></script>
+<script>
+function copyNewApiKey() {
+  var input = document.getElementById('newApiKeyToken');
+  if (!input) return;
+  navigator.clipboard.writeText(input.value).then(function() {
+    if (typeof window.showToast === 'function') {
+      window.showToast('API key copied to clipboard', 'success');
+    }
+  });
+}
+</script>
 {% endblock %}

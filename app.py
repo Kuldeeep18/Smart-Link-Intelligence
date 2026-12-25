@@ -22,6 +22,7 @@ from routes.auth import auth_bp
 from routes.links import links_bp
 from routes.user import user_bp
 from routes.ads import ads_bp
+from routes.api import api_bp
 # Note: Analytics routes temporarily integrated into other modules due to file system issues
 
 
@@ -88,14 +89,19 @@ def create_app() -> Flask:
     app.register_blueprint(links_bp)
     app.register_blueprint(user_bp)
     app.register_blueprint(ads_bp)
+    app.register_blueprint(api_bp)
 
         # Register custom error handlers
     @app.errorhandler(404)
     def not_found_error(error):
+        if request.path.startswith("/api/v1/"):
+            return jsonify({"error": "Endpoint not found"}), 404
         return render_template("404.html"), 404
 
     @app.errorhandler(500)
     def internal_error(error):
+        if request.path.startswith("/api/v1/"):
+            return jsonify({"error": "Internal server error"}), 500
         return render_template("500.html"), 500
 
    
@@ -144,6 +150,11 @@ def _verify_csrf():
     """Enforce CSRF token on state-changing requests."""
     if request.method in ("GET", "HEAD", "OPTIONS", "TRACE"):
         return None
+    # Bearer-authenticated REST API v1 requests are stateless and exempt from CSRF;
+    # cookie-authenticated routes remain strictly protected.
+    auth_header = request.headers.get("Authorization", "")
+    if request.path.startswith("/api/v1/") and auth_header.startswith("Bearer "):
+        return None
     csrf_enabled = current_app.config.get(
         "CSRF_ENABLED", not current_app.config.get("TESTING", False)
     )
@@ -166,13 +177,15 @@ def _verify_csrf():
 def _before_request():
     """Handle before request processing"""
     from utils import ensure_session
-    
-    ensure_session()
+
+    is_api_v1 = request.path.startswith("/api/v1/")
     g.user = None
-    uid = session.get(USER_SESSION_KEY)
-    if uid:
-        user = query_db("SELECT * FROM users WHERE id = ?", [uid], one=True)
-        g.user = user
+    if not is_api_v1:
+        ensure_session()
+        uid = session.get(USER_SESSION_KEY)
+        if uid:
+            user = query_db("SELECT * FROM users WHERE id = ?", [uid], one=True)
+            g.user = user
 
     # Maintenance Mode Check
     try:
@@ -187,15 +200,17 @@ def _before_request():
             # 3. The maintenance page itself
             # 4. Admin login page specifically
             # 5. Health check (uptime probes must work during maintenance)
-            from flask import request
+            from flask import request as _req
             
             is_exempt = (
-                (request.endpoint and 'static' in request.endpoint) or
-                request.path.startswith('/admin') or
-                request.endpoint in ('main.maintenance', 'main.health')
+                (_req.endpoint and 'static' in _req.endpoint) or
+                _req.path.startswith('/admin') or
+                _req.endpoint in ('main.maintenance', 'main.health')
             )
             
             if not (is_admin or is_exempt):
+                if is_api_v1:
+                    return jsonify({"error": "Service temporarily unavailable for maintenance"}), 503
                 # Clear user session to force re-login after maintenance
                 session.pop(USER_SESSION_KEY, None)
                 g.user = None

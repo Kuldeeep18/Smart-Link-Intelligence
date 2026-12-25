@@ -591,6 +591,7 @@ def delete_user(user_id):
         execute_db("DELETE FROM personalized_ads WHERE user_id = ?", [user_id])
         execute_db("DELETE FROM behavior_rules WHERE user_id = ?", [user_id])
         execute_db("DELETE FROM security_profiles WHERE user_id = ?", [user_id])
+        execute_db("DELETE FROM api_keys WHERE user_id = ?", [user_id])
         execute_db("DELETE FROM links WHERE user_id = ?", [user_id])
         execute_db("DELETE FROM users WHERE id = ?", [user_id])
 

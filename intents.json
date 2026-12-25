@@ -216,8 +216,8 @@
         "developers"
       ],
       "responses": [
-        "A public REST API, webhooks, and embeddable widgets are not available yet. Currently, you can manage links from the web dashboard, generate QR codes, and export analytics as CSV.",
-        "Programmatic REST API access and webhooks are not currently supported. You can export visitor analytics to CSV from any link analytics page."
+        "Yes! Smart Link Intelligence provides a v1 REST API under `/api/v1/` (supporting `/api/v1/links` CRUD and `/api/v1/links/<code>/stats`). Generate a Bearer API key in Settings -> REST API v1 Keys to get started.",
+        "Programmatic access is available via our REST API v1 (`/api/v1/links`). Create and revoke SHA-256 hashed API keys in your account Settings."
       ]
     },
     {
@@ -472,8 +472,8 @@
         "integration options"
       ],
       "responses": [
-        "Currently supported export and sharing options include CSV analytics exports and QR code generation from each link analytics page. A public REST API, webhooks, and embeddable widgets are not available yet.",
-        "You can export visitor data as CSV and generate QR codes on the analytics page. Public REST API endpoints, webhooks, and embeddable widgets are not currently supported."
+        "Supported integration and export options include our REST API v1 (`/api/v1/links` with Bearer API keys managed in Settings), CSV analytics exports, and QR code generation from each link analytics page.",
+        "You can integrate programmatically using REST API v1 (`/api/v1/links`) with Bearer API keys from Settings, or export visitor data as CSV and generate QR codes on the analytics page."
       ]
     },
     {
