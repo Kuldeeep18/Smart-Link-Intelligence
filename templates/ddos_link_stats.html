@@ -187,20 +187,24 @@
                             <span class="badge bg-light text-dark">Level {{ event.protection_level }}</span>
                         </td>
                         <td>
-                            {% if event.ip_hash %}
-                            <code class="small">{{ event.ip_hash[:8] }}...</code>
+                            {% if event.ip_hash_short %}
+                            <code class="small">{{ event.ip_hash_short }}...</code>
                             {% else %}
                             <span class="text-muted">-</span>
                             {% endif %}
                         </td>
                         <td>
-                            {% if event.resolved_at %}
+                            {% if event.status in ('Recovered', 'Resolved') %}
                             <span class="badge bg-success">
-                                <i class="bi bi-check-circle me-1"></i>Resolved
+                                <i class="bi bi-check-circle me-1"></i>{{ event.status }}
                             </span>
-                            {% else %}
+                            {% elif event.status == 'Active' %}
                             <span class="badge bg-warning">
                                 <i class="bi bi-clock me-1"></i>Active
+                            </span>
+                            {% else %}
+                            <span class="badge bg-secondary">
+                                <i class="bi bi-journal-text me-1"></i>{{ event.status }}
                             </span>
                             {% endif %}
                         </td>
