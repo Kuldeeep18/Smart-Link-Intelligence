@@ -39,12 +39,31 @@ function showVisitorModal(row) {
     // Coordinates
     const coordsEl = document.getElementById('modal-coords');
     if (coordsEl) {
-        if (visitor.latitude && visitor.longitude) {
-            coordsEl.innerHTML =
-                `${visitor.latitude}, ${visitor.longitude} 
-                 <a href="https://www.google.com/maps?q=${visitor.latitude},${visitor.longitude}" target="_blank" class="ms-2 btn btn-sm btn-outline-primary">
-                   View on Map
-                 </a>`;
+        const lat = Number(visitor.latitude);
+        const lng = Number(visitor.longitude);
+        const validCoords =
+            visitor.latitude !== null &&
+            visitor.latitude !== undefined &&
+            visitor.latitude !== '' &&
+            visitor.longitude !== null &&
+            visitor.longitude !== undefined &&
+            visitor.longitude !== '' &&
+            Number.isFinite(lat) &&
+            Number.isFinite(lng) &&
+            lat >= -90 &&
+            lat <= 90 &&
+            lng >= -180 &&
+            lng <= 180;
+
+        if (validCoords) {
+            const coordText = document.createTextNode(`${lat}, ${lng} `);
+            const mapLink = document.createElement('a');
+            mapLink.href = `https://www.google.com/maps?q=${encodeURIComponent(String(lat))},${encodeURIComponent(String(lng))}`;
+            mapLink.target = '_blank';
+            mapLink.rel = 'noopener noreferrer';
+            mapLink.className = 'ms-2 btn btn-sm btn-outline-primary';
+            mapLink.textContent = 'View on Map';
+            coordsEl.replaceChildren(coordText, mapLink);
         } else {
             coordsEl.textContent = 'Not available';
         }

@@ -37,59 +37,82 @@ function previewImage() {
     }
 }
 
-function updatePreview() {
-    const customAd = document.getElementById('custom_ad').checked;
+function renderAdPreviewDom(previewContent, { iconEl, title, description, ctaText, noteText }) {
+    const header = document.createElement('div');
+    header.className = 'd-flex align-items-center mb-2';
+    header.appendChild(iconEl);
 
-    if (!customAd) {
-        // For image ads, show a simple text preview
-        const title = document.getElementById('adTitle').value || 'Amazing Product Launch!';
-        const description = document.getElementById('adDescription').value || 'Discover amazing features that will boost your productivity...';
-        const ctaText = document.getElementById('ctaText').value || 'Try Now!';
+    const heading = document.createElement('h6');
+    heading.className = 'preview-title mb-0';
+    heading.textContent = title;
+    header.appendChild(heading);
 
-        const preview = document.getElementById('adPreview');
-        const previewContent = preview.querySelector('.ad-preview-content');
+    const descEl = document.createElement('p');
+    descEl.className = 'preview-description mb-3';
+    descEl.textContent = description;
 
-        preview.style.background = 'linear-gradient(135deg, #6c757d 0%, #495057 100%)';
-        preview.style.color = 'white';
+    const ctaBtn = document.createElement('button');
+    ctaBtn.className = 'btn btn-sm preview-cta';
+    ctaBtn.textContent = ctaText;
 
-        previewContent.innerHTML = `
-      <div class="d-flex align-items-center mb-2">
-        <i class="bi bi-image preview-icon me-2"></i>
-        <h6 class="preview-title mb-0">${title}</h6>
-      </div>
-      <p class="preview-description mb-3">${description}</p>
-      <button class="btn btn-sm preview-cta">${ctaText}</button>
-      <div class="mt-2">
-        <small style="opacity: 0.7;">
-          <i class="bi bi-info-circle me-1"></i>Image will be displayed when uploaded
-        </small>
-      </div>
-    `;
-        return;
+    const nodes = [header, descEl, ctaBtn];
+    if (noteText) {
+        const noteWrap = document.createElement('div');
+        noteWrap.className = 'mt-2';
+        const small = document.createElement('small');
+        small.style.opacity = '0.7';
+        const infoIcon = document.createElement('i');
+        infoIcon.className = 'bi bi-info-circle me-1';
+        small.appendChild(infoIcon);
+        small.appendChild(document.createTextNode(noteText));
+        noteWrap.appendChild(small);
+        nodes.push(noteWrap);
     }
 
-    // Original custom ad preview logic
+    previewContent.replaceChildren(...nodes);
+}
+
+function updatePreview() {
+    const customAd = document.getElementById('custom_ad').checked;
     const title = document.getElementById('adTitle').value || 'Amazing Product Launch!';
     const description = document.getElementById('adDescription').value || 'Discover amazing features that will boost your productivity...';
     const ctaText = document.getElementById('ctaText').value || 'Try Now!';
+    const preview = document.getElementById('adPreview');
+    const previewContent = preview.querySelector('.ad-preview-content');
+
+    if (!customAd) {
+        preview.style.background = 'linear-gradient(135deg, #6c757d 0%, #495057 100%)';
+        preview.style.color = 'white';
+
+        const iconEl = document.createElement('i');
+        iconEl.className = 'bi bi-image preview-icon me-2';
+        renderAdPreviewDom(previewContent, {
+            iconEl,
+            title,
+            description,
+            ctaText,
+            noteText: 'Image will be displayed when uploaded',
+        });
+        return;
+    }
+
     const bgColor = document.getElementById('bgColor').value;
     const textColor = document.getElementById('textColor').value;
     const icon = document.getElementById('adIcon').value;
 
-    const preview = document.getElementById('adPreview');
-    const previewContent = preview.querySelector('.ad-preview-content');
-
     preview.style.background = `linear-gradient(135deg, ${bgColor} 0%, ${adjustColor(bgColor, -20)} 100%)`;
     preview.style.color = textColor;
 
-    previewContent.innerHTML = `
-    <div class="d-flex align-items-center mb-2">
-      <span class="preview-icon me-2">${icon}</span>
-      <h6 class="preview-title mb-0">${title}</h6>
-    </div>
-    <p class="preview-description mb-3">${description}</p>
-    <button class="btn btn-sm preview-cta">${ctaText}</button>
-  `;
+    const iconEl = document.createElement('span');
+    iconEl.className = 'preview-icon me-2';
+    iconEl.textContent = icon;
+    renderAdPreviewDom(previewContent, {
+        iconEl,
+        title,
+        description,
+        ctaText,
+        noteText: null,
+    });
 
     // Update color text inputs
     document.getElementById('bgColorText').value = bgColor;

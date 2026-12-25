@@ -397,22 +397,38 @@ function handleContactForm(event) {
 
 // Notification system
 function showNotification(message, type = 'info') {
+    if (typeof window.showToast === 'function') {
+        window.showToast(message, type);
+        return;
+    }
+
     // Remove existing notifications
     const existingNotifications = document.querySelectorAll('.notification');
     existingNotifications.forEach(notification => notification.remove());
-    
-    // Create notification element
+
+    // Create notification element safely without innerHTML
     const notification = document.createElement('div');
     notification.className = `notification notification-${type}`;
-    notification.innerHTML = `
-        <div class="notification-content">
-            <i class="bi bi-${type === 'success' ? 'check-circle' : 'exclamation-circle'}"></i>
-            <span>${message}</span>
-        </div>
-        <button class="notification-close" onclick="this.parentElement.remove()">
-            <i class="bi bi-x"></i>
-        </button>
-    `;
+
+    const content = document.createElement('div');
+    content.className = 'notification-content';
+    const statusIcon = document.createElement('i');
+    statusIcon.className = `bi bi-${type === 'success' ? 'check-circle' : 'exclamation-circle'}`;
+    const msgSpan = document.createElement('span');
+    msgSpan.textContent = String(message ?? '');
+    content.appendChild(statusIcon);
+    content.appendChild(msgSpan);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'notification-close';
+    const closeIcon = document.createElement('i');
+    closeIcon.className = 'bi bi-x';
+    closeBtn.appendChild(closeIcon);
+    closeBtn.addEventListener('click', () => notification.remove());
+
+    notification.appendChild(content);
+    notification.appendChild(closeBtn);
     
     // Add styles
     notification.style.cssText = `
