@@ -4,6 +4,7 @@ Geolocation, device detection, email, and other utility functions
 """
 
 import hashlib
+import logging
 import os
 import re
 import string
@@ -18,6 +19,24 @@ from flask import request, session
 import config
 from database import query_db, execute_db
 from config import SUSPICIOUS_INTERVAL_SECONDS, MULTI_CLICK_THRESHOLD, RETURNING_WINDOW_HOURS
+
+logger = logging.getLogger(__name__)
+
+
+def _env_int(name, default, minimum=None, maximum=None):
+    """Read a positive integer environment setting, falling back on bad input."""
+    raw_value = os.getenv(name)
+    if raw_value is None:
+        return default
+    try:
+        value = int(str(raw_value).strip())
+    except (TypeError, ValueError):
+        return default
+    if minimum is not None and value < minimum:
+        return default
+    if maximum is not None and value > maximum:
+        return default
+    return value
 
 
 def escape_like(value: str) -> str:
@@ -95,25 +114,27 @@ def get_link_password_hash(link):
 
 
 def send_email(to_email, subject, html_content, mock_full_content=False):
-    """Send email using SMTP"""
-    EMAIL_USER = os.getenv("EMAIL_USER")
-    EMAIL_PASS = os.getenv("EMAIL_PASS")
+    """Send an HTML email over SMTP.
 
-    if not EMAIL_USER or not EMAIL_PASS:
-        print("--- MOCK EMAIL SENDING (Missing Credentials) ---")
-        print(f"To: {to_email}")
-        print(f"Subject: {subject}")
+    Returns True when the message is sent or when mock mode intentionally skips
+    delivery because EMAIL_USER/EMAIL_PASS are missing, and False on SMTP failure.
+    ``mock_full_content`` is kept for backwards compatibility; message bodies are
+    never written to logs.
+    """
+    email_user = os.getenv("EMAIL_USER")
+    email_pass = os.getenv("EMAIL_PASS")
 
-        if mock_full_content:
-            print(f"Content: {html_content}")
-        else:
-            print(f"Content: {html_content[:100]}...")
+    if not email_user or not email_pass:
+        logger.info("Email delivery is in mock mode because SMTP credentials are not configured.")
+        logger.debug("Mock email not sent (to=%s, subject=%s); body omitted from logs.", to_email, subject)
+        return True
 
-        print("------------------------------------------------")
-        return
+    smtp_host = (os.getenv("SMTP_HOST") or "smtp.gmail.com").strip() or "smtp.gmail.com"
+    smtp_port = _env_int("SMTP_PORT", 587, minimum=1, maximum=65535)
+    smtp_timeout = _env_int("SMTP_TIMEOUT", 10, minimum=1)
 
     msg = EmailMessage()
-    msg["From"] = EMAIL_USER
+    msg["From"] = email_user
     msg["To"] = to_email
     msg["Subject"] = subject
 
@@ -122,17 +143,17 @@ def send_email(to_email, subject, html_content, mock_full_content=False):
 
     try:
         # TLS is preferred (secure + widely allowed)
-        with smtplib.SMTP("smtp.gmail.com", 587) as server:
+        with smtplib.SMTP(smtp_host, smtp_port, timeout=smtp_timeout) as server:
             server.starttls()
-            server.login(EMAIL_USER, EMAIL_PASS)
+            server.login(email_user, email_pass)
             server.send_message(msg)
-        print(f"Email sent to {to_email}")
+        logger.info("Email sent to %s", to_email)
         return True
     except smtplib.SMTPAuthenticationError:
-        print("❌ Authentication failed – check App Password")
+        logger.error("Email delivery failed: SMTP authentication failed. Check the configured App Password.")
         return False
-    except Exception as e:
-        print("❌ Email error:", e)
+    except Exception as exc:
+        logger.error("Email delivery failed (%s): %s", type(exc).__name__, exc)
         return False
 
 
