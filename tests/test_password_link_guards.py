@@ -223,6 +223,7 @@ class PasswordLinkGuardTests(unittest.TestCase):
         ]
         for code, headers, expected in cases:
             with self.subTest(code=code):
+                self.flask_app.extensions["auth_limiter"].reset()
                 link_id = self._add_link(f"ref_{code}")
                 resp = self.client.post(
                     f"/p/ref_{code}?direct=true",

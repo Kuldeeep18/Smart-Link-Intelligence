@@ -26,6 +26,7 @@ DEFAULT_AUTH_RATE_LIMITS: dict[str, tuple[int, int]] = {
     "forgot_password": (5, 300),
     "reset_password": (5, 300),
     "contact": (5, 300),
+    "link_password": (5, 300),
 }
 
 DEFAULT_MAX_KEYS = 10_000

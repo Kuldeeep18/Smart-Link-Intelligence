@@ -1033,9 +1033,26 @@ def password_protected(code):
             return ddos_response
 
         if request.method == "POST":
+            from rate_limiter import (
+                clear_auth_account,
+                enforce_auth_rate_limit,
+                record_auth_failure,
+            )
+
+            limited = enforce_auth_rate_limit(
+                "link_password",
+                identifier=code,
+                template="password_protected.html",
+                template_context={"link": link, "code": code},
+                record_account=False,
+            )
+            if limited is not None:
+                return limited
+
             password = request.form.get("password", "").strip()
             
             if password and password_hash and check_password_hash(password_hash, password):
+                clear_auth_account("link_password", code)
                 # Get the target URL based on behavior rules
                 sess_id = ensure_session()
                 user_agent = request.headers.get("User-Agent", "unknown")[:255]
@@ -1147,6 +1164,7 @@ def password_protected(code):
                 else:
                     return redirect(url_for("links.show_ads", code=code, target=target_url))
             else:
+                record_auth_failure("link_password", code)
                 flash("Incorrect password. Please try again.", "danger")
         
         return render_template("password_protected.html", link=link, code=code)
