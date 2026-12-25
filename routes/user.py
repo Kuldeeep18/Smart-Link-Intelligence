@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, render_template, request, redirect, url_for, flash, g
 from werkzeug.security import check_password_hash, generate_password_hash
 from decorators import login_required
-from database import query_db, execute_db, get_user_preferences, save_user_preferences
+from database import query_db, execute_db,get_db, get_user_preferences, save_user_preferences
 from config import MEMBERSHIP_TIERS
 from utils import validate_password_strength
 
@@ -393,34 +393,106 @@ def update_behavior_rule(rule_id):
 
 @user_bp.route("/behavior-rules/delete/<int:rule_id>", methods=["POST"])
 @login_required
+
 def delete_behavior_rule(rule_id):
-    """Delete a behavior rule"""
-    # Import here to avoid circular imports
+    """Delete a behavior rule and promote a replacement if needed."""
     from admin_panel import track_user_activity
-    
-    # Check if rule belongs to current user
+
+    db = get_db()
+    user_id = g.user["id"]
+
+    # Verify that the rule belongs to the current user.
     rule = query_db(
-        "SELECT * FROM behavior_rules WHERE id = ? AND user_id = ?",
-        [rule_id, g.user["id"]], one=True
+        """
+        SELECT * FROM behavior_rules
+        WHERE id = ? AND user_id = ?
+        """,
+        [rule_id, user_id],
+        one=True
     )
-    
+
     if not rule:
         flash("Rule not found", "danger")
         return redirect(url_for("user.behavior_rules"))
-    
-    # Don't allow deletion of default rule if it's the only one
-    if rule["is_default"]:
-        other_rules = query_db("SELECT COUNT(*) as count FROM behavior_rules WHERE user_id = ? AND id != ?", [g.user["id"], rule_id], one=True)["count"]
-        if other_rules == 0:
-            flash("Cannot delete the only remaining rule", "danger")
-            return redirect(url_for("user.behavior_rules"))
-    
-    execute_db("UPDATE links SET behavior_rule_id = NULL WHERE behavior_rule_id = ?", [rule_id])
-    execute_db("DELETE FROM behavior_rules WHERE id = ?", [rule_id])
-    track_user_activity(g.user["id"], "delete_rule", f"Deleted behavior rule: {rule['rule_name']}")
+
+    try:
+        # Keep promotion, reference cleanup, and deletion atomic.
+        db.execute("BEGIN")
+
+        if rule["is_default"]:
+            # Find the oldest remaining rule belonging to this user.
+            replacement = db.execute(
+                """
+                SELECT id
+                FROM behavior_rules
+                WHERE user_id = ? AND id != ?
+                ORDER BY id ASC
+                LIMIT 1
+                """,
+                [user_id, rule_id]
+            ).fetchone()
+
+            # A default rule cannot be deleted if it is the only rule.
+            if replacement is None:
+                db.rollback()
+                flash(
+                    "Cannot delete the only remaining rule",
+                    "danger"
+                )
+                return redirect(url_for("user.behavior_rules"))
+
+            # Clear the old default before promoting its replacement.
+            db.execute(
+                """
+                UPDATE behavior_rules
+                SET is_default = 0
+                WHERE user_id = ?
+                """,
+                [user_id]
+            )
+
+            db.execute(
+                """
+                UPDATE behavior_rules
+                SET is_default = 1
+                WHERE id = ? AND user_id = ?
+                """,
+                [replacement["id"], user_id]
+            )
+
+        # Remove references to the deleted rule.
+        db.execute(
+            """
+            UPDATE links
+            SET behavior_rule_id = NULL
+            WHERE behavior_rule_id = ?
+            """,
+            [rule_id]
+        )
+
+        # Delete only the current user's rule.
+        db.execute(
+            """
+            DELETE FROM behavior_rules
+            WHERE id = ? AND user_id = ?
+            """,
+            [rule_id, user_id]
+        )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    track_user_activity(
+        user_id,
+        "delete_rule",
+        f"Deleted behavior rule: {rule['rule_name']}"
+    )
+
     flash("Behavior rule deleted successfully", "success")
     return redirect(url_for("user.behavior_rules"))
-
 
 @user_bp.route("/behavior-rules/set-default/<int:rule_id>", methods=["POST"])
 @login_required
