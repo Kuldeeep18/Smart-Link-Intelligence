@@ -50,6 +50,7 @@ def create_app() -> Flask:
     app.jinja_env.globals["csrf_token"] = get_csrf_token
     app.before_request(_before_request)
     app.before_request(_verify_csrf)
+    app.after_request(_add_security_headers)
     app.teardown_appcontext(close_db)
 
     @app.cli.command("prune-visits")
@@ -115,6 +116,19 @@ def create_app() -> Flask:
         return dict(behavior_rules=[], security_profiles=[])
         
     return app
+
+
+def _add_security_headers(response):
+    """Apply response hardening defaults without replacing route-specific headers."""
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
+    if current_app.config.get("SESSION_COOKIE_SECURE"):
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
 
 
 def get_csrf_token() -> str:
