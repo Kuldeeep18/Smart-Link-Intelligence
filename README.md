@@ -95,8 +95,11 @@ All optional configuration lives in `.env` (see [`.env.example`](.env.example)):
 | Variable | Purpose |
 |---|---|
 | `FLASK_SECRET` | Flask session signing key (falls back to a dev default if unset) |
-| `EMAIL_USER` | SMTP email address for welcome emails (emails log to console if unset) |
-| `EMAIL_PASS` | SMTP app password for welcome emails |
+| `EMAIL_USER` | SMTP email address for outgoing emails (emails are mocked/skipped if unset) |
+| `EMAIL_PASS` | SMTP app password for outgoing emails |
+| `SMTP_HOST` | SMTP server hostname (defaults to `smtp.gmail.com`) |
+| `SMTP_PORT` | SMTP server port (defaults to `587`) |
+| `SMTP_TIMEOUT` | SMTP socket timeout in seconds (defaults to `10`) |
 | `IP2LOCATION_API_KEY` | Optional IP2Location API key for detailed IP geolocation |
 | `SMARTLINK_DB` | Optional path to the SQLite database file (defaults to `smart_links.db` in the project root; use an absolute path) |
 | `AUTH_RATE_LIMIT_ENABLED` | Set to `0`/`false` to disable sliding-window throttling on auth and `/contact` routes (enabled by default) |
@@ -105,6 +108,23 @@ All optional configuration lives in `.env` (see [`.env.example`](.env.example)):
 | `AUTH_LIMIT_<ACTION>_MAX` / `_WINDOW` | Override default limit and window seconds for `LOGIN` (`5/60s`), `ADMIN_LOGIN` (`5/300s`), `SIGNUP` (`5/300s`), `FORGOT_PASSWORD` (`5/300s`), `RESET_PASSWORD` (`5/300s`), or `CONTACT` (`5/300s`) |
 
 > **Multi-worker note:** Both `DDoSProtection` and `AuthRateLimiter` store sliding-window counters in per-process memory. When running multiple WSGI/Gunicorn workers, each worker maintains independent rate-limit counters unless backed by a shared external store.
+
+### Retention pruning
+
+Expired analytics visits are removed only when pruning runs. Run it manually or from cron:
+
+```bash
+flask --app app prune-visits
+flask --app app prune-visits --user-id 123
+```
+
+The optional `--user-id` limits pruning to one user. Without it, every link owner is pruned according to their saved analytics retention preference. A daily cron example:
+
+```cron
+15 3 * * * cd /path/to/Smart-Link-Intelligence && /path/to/.venv/bin/flask --app app prune-visits
+```
+
+Admins can also trigger the same maintenance action with an authenticated, CSRF-protected `POST /admin/maintenance/prune-visits` request. Pass `user_id` to limit it to one user; the response reports the deleted row count and the action is written to the admin activity log.
 
 ---
 

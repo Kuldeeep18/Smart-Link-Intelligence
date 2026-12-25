@@ -10,6 +10,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 from functools import wraps
 from database import query_db, execute_db
 from config import DATABASE, MEMBERSHIP_TIERS
+from utils import hash_value
 
 # Create Blueprint for DDoS protection routes
 ddos_bp = Blueprint('ddos', __name__, url_prefix='/ddos-protection')
@@ -532,6 +533,34 @@ def recover_link(link_id):
     return redirect(url_for("ddos.ddos_protection_dashboard"))
 
 
+def _event_for_display(event, link, last_recovery_at):
+    """Return a ddos_events row as a dict that is safe to show in the stats page.
+
+    The table stores the visitor's ``ip_address`` and has no hash or "resolved"
+    column, so the page gets two derived fields instead:
+
+    * ``ip_hash_short``: the first 8 characters of the SHA-256 of the address,
+      or ``None`` when no address was recorded. The raw address is removed from
+      the returned dict, so it can never reach the HTML.
+    * ``status``: ``Recovered`` for a manual recovery, ``Resolved`` for an event
+      that happened before the link's latest manual recovery, ``Active`` while
+      the link is still protected, and ``Recorded`` otherwise.
+    """
+    view = dict(event)
+    ip_address = view.pop("ip_address", None)
+    view["ip_hash_short"] = hash_value(ip_address)[:8] if ip_address else None
+
+    if view["event_type"] == "manual_recovery":
+        view["status"] = "Recovered"
+    elif last_recovery_at and view["detected_at"] < last_recovery_at:
+        view["status"] = "Resolved"
+    elif link["protection_level"] or link["auto_disabled"]:
+        view["status"] = "Active"
+    else:
+        view["status"] = "Recorded"
+    return view
+
+
 @ddos_bp.route('/stats/<int:link_id>')
 @ddos_required
 def ddos_link_stats(link_id):
@@ -563,6 +592,16 @@ def ddos_link_stats(link_id):
         [link_id]
     )
     
+    last_recovery = query_db(
+        """
+        SELECT MAX(detected_at) AS detected_at FROM ddos_events
+        WHERE link_id = ? AND event_type = 'manual_recovery'
+        """,
+        [link_id], one=True
+    )
+    last_recovery_at = last_recovery["detected_at"] if last_recovery else None
+    events = [_event_for_display(event, link, last_recovery_at) for event in events]
+
     track_user_activity(g.user["id"], "view_ddos_stats", f"Viewed DDoS stats for link: {link['code']}")
     
     return render_template("ddos_link_stats.html", 

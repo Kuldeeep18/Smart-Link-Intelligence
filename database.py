@@ -21,8 +21,6 @@ def connect_db(database=None):
     )
     conn.row_factory = sqlite3.Row
     conn.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
-    # Enable WAL mode for better concurrency
-    conn.execute("PRAGMA journal_mode=WAL")
     return conn
 
 
@@ -73,6 +71,9 @@ def ensure_column(table_name, column_name, column_definition):
 def ensure_db():
     """Ensure database and tables exist"""
     conn = connect_db()
+    # WAL is a persistent database setting, so configure it once here
+    # instead of on every request connection.
+    conn.execute("PRAGMA journal_mode=WAL")
 
     # Users table
     conn.execute("""
@@ -142,14 +143,10 @@ def ensure_db():
         )
     """)
 
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_visits_link_ts "
-        "ON visits(link_id, ts)"
-    )
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_visits_link_session "
-        "ON visits(link_id, session_id)"
-    )
+    # Drop the legacy duplicate index names; the canonical indexes are
+    # created with the other hot-path indexes below.
+    conn.execute("DROP INDEX IF EXISTS idx_visits_link_ts")
+    conn.execute("DROP INDEX IF EXISTS idx_visits_link_session")
 
     # Behavior rules table
     conn.execute("""
@@ -223,7 +220,6 @@ def ensure_db():
     ensure_column("links", "ddos_detected_at", "ddos_detected_at TEXT")
     ensure_column("links", "password_hash", "password_hash TEXT")
     ensure_column("users", "membership_tier", "membership_tier TEXT DEFAULT 'free'")
-    ensure_column("users", "premium_expires_at", "premium_expires_at TEXT")
     ensure_column("users", "premium_expires_at", "premium_expires_at TEXT")
     ensure_column("links", "expires_at", "expires_at TEXT")
     ensure_column("links", "max_clicks", "max_clicks INTEGER")

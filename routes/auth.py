@@ -24,24 +24,6 @@ def send_optional_email(user_id, to_email, subject, html_content):
     return True
 
 
-def validate_password(password):
-    """Validate password strength and return a list of errors."""
-    errors = []
-
-    if len(password) < 8:
-        errors.append("Password must be at least 8 characters long")
-    if not re.search(r'[A-Z]', password):
-        errors.append("Password must contain at least one uppercase letter")
-    if not re.search(r'[a-z]', password):
-        errors.append("Password must contain at least one lowercase letter")
-    if not re.search(r'\d', password):
-        errors.append("Password must contain at least one number")
-    if not re.search(r'[!@#$%^&*(),.?":{}|<>]', password):
-        errors.append("Password must contain at least one special character")
-
-    return errors
-
-
 def generate_password_reset_token(user):
     serializer = URLSafeTimedSerializer(
         current_app.secret_key,
@@ -425,10 +407,10 @@ def reset_password(token):
         return redirect(url_for("auth.forgot_password"))
 
     if request.method == "POST":
-        password = request.form.get("password", "")
-        confirm_password = request.form.get("confirm_password", "")
+        password = (request.form.get("password") or "").strip()
+        confirm_password = (request.form.get("confirm_password") or "").strip()
 
-        errors = validate_password(password)
+        errors = validate_password_strength(password)
 
         if password != confirm_password:
             errors.append("Passwords do not match")

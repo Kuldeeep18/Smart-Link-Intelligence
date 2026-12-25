@@ -717,25 +717,42 @@ document.addEventListener('DOMContentLoaded', function () {
 
             // Iterate and Populate Table
             if (countryTableBody) {
-                countryTableBody.innerHTML = ''; // Clear existing
                 if (countryData.length > 0) {
-                    countryData.slice(0, 10).forEach(item => {
+                    const totalVisitors = ((data.totals || {}).unique_visitors) || chartData.reduce((a, b) => a + b, 0) || 1;
+                    const rows = countryData.slice(0, 10).map(item => {
                         const tr = document.createElement('tr');
-                        // Calculate percentage based on total unique visitors or total chart data
-                        const totalVisitors = ((data.totals || {}).unique_visitors) || chartData.reduce((a, b) => a + b, 0) || 1;
                         const pct_calc = Math.round((item.count * 100) / totalVisitors);
 
-                        tr.innerHTML = `
-                             <td class="ps-2">${item.country || 'Unknown'}</td>
-                             <td class="text-end pe-2">
-                                <span class="fw-bold">${item.count}</span>
-                                <span class="text-muted small ms-1">(${pct_calc}%)</span>
-                             </td>
-                         `;
-                        countryTableBody.appendChild(tr);
+                        const countryTd = document.createElement('td');
+                        countryTd.className = 'ps-2';
+                        countryTd.textContent = item.country || 'Unknown';
+
+                        const statsTd = document.createElement('td');
+                        statsTd.className = 'text-end pe-2';
+
+                        const countSpan = document.createElement('span');
+                        countSpan.className = 'fw-bold';
+                        countSpan.textContent = String(item.count);
+
+                        const pctSpan = document.createElement('span');
+                        pctSpan.className = 'text-muted small ms-1';
+                        pctSpan.textContent = `(${pct_calc}%)`;
+
+                        statsTd.appendChild(countSpan);
+                        statsTd.appendChild(pctSpan);
+                        tr.appendChild(countryTd);
+                        tr.appendChild(statsTd);
+                        return tr;
                     });
+                    countryTableBody.replaceChildren(...rows);
                 } else {
-                    countryTableBody.innerHTML = '<tr><td colspan="2" class="text-center small text-muted py-3">No data available</td></tr>';
+                    const tr = document.createElement('tr');
+                    const td = document.createElement('td');
+                    td.colSpan = 2;
+                    td.className = 'text-center small text-muted py-3';
+                    td.textContent = 'No data available';
+                    tr.appendChild(td);
+                    countryTableBody.replaceChildren(tr);
                 }
             }
 

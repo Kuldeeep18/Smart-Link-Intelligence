@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from contextlib import closing
 
 from flask import Flask, g, session
 
@@ -23,7 +24,7 @@ class AnalyticsOverviewExcelExportTests(unittest.TestCase):
         self.start_patch(patch.object(database, "DATABASE", db_path))
         database.ensure_db()
 
-        with sqlite3.connect(db_path) as db:
+        with closing(sqlite3.connect(db_path)) as db:
             db.executescript("""
                 INSERT INTO users (id, username, password_hash)
                     VALUES (1, 'owner', 'hash'), (2, 'other', 'hash');
@@ -49,6 +50,7 @@ class AnalyticsOverviewExcelExportTests(unittest.TestCase):
                         (1, 's2', 'h2', '2026-01-06', '192.0.2.2'),
                         (4, 's3', 'h3', '2026-01-07', '192.0.2.3');
             """)
+            db.commit()
 
         self.db_path = db_path
         app = Flask(
