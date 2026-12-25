@@ -147,6 +147,163 @@
           </form>
         </div>
       </div>
+
+      {% if g.user.membership_tier == 'elite_pro' %}
+      <!-- DDoS Webhook Notifications (Elite Pro) -->
+      <div class="card shadow-sm border-0 mb-4" id="ddosWebhookCard">
+        <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+          <h5 class="mb-0">
+            <i class="bi bi-broadcast me-2"></i>DDoS Webhook Notifications
+          </h5>
+          <span class="badge {% if webhook_config and webhook_config.enabled %}bg-success{% else %}bg-secondary{% endif %}" id="webhookStatusBadge">
+            {% if webhook_config and webhook_config.enabled %}Enabled{% else %}Disabled{% endif %}
+          </span>
+        </div>
+        <div class="card-body p-4">
+          <div id="webhookAlertBox" class="alert d-none" role="alert"></div>
+
+          <div class="mb-3">
+            <label for="webhookUrlInput" class="form-label fw-semibold">Webhook URL</label>
+            <input type="url" class="form-control" id="webhookUrlInput"
+                   placeholder="https://example.com/webhooks/ddos"
+                   value="{{ webhook_config.url if webhook_config else '' }}">
+            <div class="form-text">Only public HTTP/HTTPS endpoints are allowed. Private, loopback, and metadata addresses are blocked.</div>
+          </div>
+
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="webhookEnabledToggle"
+                   {% if webhook_config and webhook_config.enabled %}checked{% endif %}>
+            <label class="form-check-label fw-semibold" for="webhookEnabledToggle">
+              Enable DDoS Webhook Alerts
+            </label>
+          </div>
+
+          <div class="mb-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <span class="fw-semibold">Signing Secret</span>
+              <span class="small text-muted" id="webhookSecretStatus">
+                {% if webhook_config and webhook_config.has_secret %}Configured (hidden){% else %}Not generated{% endif %}
+              </span>
+            </div>
+            <div id="generatedSecretBox" class="d-none">
+              <div class="input-group mb-1">
+                <input type="text" class="form-control font-monospace" id="generatedSecretValue" readonly>
+                <button type="button" class="btn btn-outline-secondary" id="copyWebhookSecretBtn">
+                  <i class="bi bi-clipboard"></i> Copy
+                </button>
+              </div>
+              <div class="form-text text-warning">Copy this signing secret now. It will not be shown again.</div>
+            </div>
+          </div>
+
+          <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn btn-primary" id="saveWebhookBtn">
+              <i class="bi bi-check-circle me-1"></i>Save Configuration
+            </button>
+            <button type="button" class="btn btn-outline-secondary" id="generateSecretBtn">
+              <i class="bi bi-key me-1"></i>Generate Signing Secret
+            </button>
+            <button type="button" class="btn btn-outline-danger ms-auto" id="removeWebhookBtn">
+              <i class="bi bi-trash me-1"></i>Remove Webhook
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <script>
+        (function () {
+          const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
+          const alertBox = document.getElementById('webhookAlertBox');
+          const urlInput = document.getElementById('webhookUrlInput');
+          const enabledToggle = document.getElementById('webhookEnabledToggle');
+          const statusBadge = document.getElementById('webhookStatusBadge');
+          const secretStatus = document.getElementById('webhookSecretStatus');
+          const secretBox = document.getElementById('generatedSecretBox');
+          const secretVal = document.getElementById('generatedSecretValue');
+
+          function showWebhookAlert(msg, kind) {
+            alertBox.className = 'alert alert-' + kind;
+            alertBox.textContent = msg;
+          }
+
+          function updateStatusUI(webhook) {
+            if (!webhook) return;
+            statusBadge.textContent = webhook.enabled ? 'Enabled' : 'Disabled';
+            statusBadge.className = 'badge ' + (webhook.enabled ? 'bg-success' : 'bg-secondary');
+            secretStatus.textContent = webhook.has_secret ? 'Configured (hidden)' : 'Not generated';
+          }
+
+          document.getElementById('saveWebhookBtn')?.addEventListener('click', async function () {
+            try {
+              const resp = await fetch('{{ url_for("user.save_webhook_settings") }}', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+                body: JSON.stringify({ url: urlInput.value.trim(), enabled: enabledToggle.checked })
+              });
+              const data = await resp.json();
+              if (!resp.ok || !data.success) {
+                showWebhookAlert(data.error || 'Failed to save webhook settings.', 'danger');
+                return;
+              }
+              updateStatusUI(data.webhook);
+              showWebhookAlert('Webhook configuration saved.', 'success');
+            } catch (err) {
+              showWebhookAlert('Network error while saving webhook settings.', 'danger');
+            }
+          });
+
+          document.getElementById('generateSecretBtn')?.addEventListener('click', async function () {
+            try {
+              const resp = await fetch('{{ url_for("user.generate_webhook_secret") }}', {
+                method: 'POST',
+                headers: { 'X-CSRFToken': csrfToken }
+              });
+              const data = await resp.json();
+              if (!resp.ok || !data.success) {
+                showWebhookAlert(data.error || 'Failed to generate signing secret.', 'danger');
+                return;
+              }
+              secretVal.value = data.secret;
+              secretBox.classList.remove('d-none');
+              updateStatusUI(data.webhook);
+              showWebhookAlert('New signing secret generated. Copy it now.', 'warning');
+            } catch (err) {
+              showWebhookAlert('Network error while generating signing secret.', 'danger');
+            }
+          });
+
+          document.getElementById('copyWebhookSecretBtn')?.addEventListener('click', function () {
+            if (typeof window.copyTextToClipboard === 'function') {
+              window.copyTextToClipboard(secretVal.value, { successMessage: 'Signing secret copied.' });
+            } else if (navigator.clipboard) {
+              navigator.clipboard.writeText(secretVal.value);
+            }
+          });
+
+          document.getElementById('removeWebhookBtn')?.addEventListener('click', async function () {
+            try {
+              const resp = await fetch('{{ url_for("user.remove_webhook_settings") }}', {
+                method: 'DELETE',
+                headers: { 'X-CSRFToken': csrfToken }
+              });
+              const data = await resp.json();
+              if (!resp.ok || !data.success) {
+                showWebhookAlert(data.error || 'Failed to remove webhook configuration.', 'danger');
+                return;
+              }
+              urlInput.value = '';
+              enabledToggle.checked = false;
+              secretBox.classList.add('d-none');
+              secretVal.value = '';
+              updateStatusUI(data.webhook);
+              showWebhookAlert('Webhook configuration removed.', 'info');
+            } catch (err) {
+              showWebhookAlert('Network error while removing webhook configuration.', 'danger');
+            }
+          });
+        })();
+      </script>
+      {% endif %}
     </div>
 
     <!-- Account Stats & Actions -->

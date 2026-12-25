@@ -4,7 +4,8 @@ User settings, notifications, upgrade, and account management
 """
 
 from datetime import datetime, timedelta, timezone
-from flask import Blueprint, render_template, request, redirect, url_for, flash, g
+import secrets
+from flask import Blueprint, render_template, request, redirect, url_for, flash, g, jsonify
 from werkzeug.security import check_password_hash, generate_password_hash
 from decorators import login_required
 from database import query_db, execute_db,get_db, get_user_preferences, save_user_preferences
@@ -29,7 +30,103 @@ def settings():
     track_user_activity(g.user["id"], "view_settings", "Viewed account settings")
     
     return render_template("settings.html", total_links=total_links, total_clicks=total_clicks,
-                           preferences=get_user_preferences(g.user["id"]))
+                           preferences=get_user_preferences(g.user["id"]),
+                           webhook_config=get_user_webhook_config(g.user["id"]))
+
+
+def _require_elite_pro_json():
+    if not g.get("user"):
+        return jsonify({"success": False, "error": "Authentication required."}), 401
+    user_dict = dict(g.user)
+    tier = user_dict.get("membership_tier") or "free"
+    if tier != "elite_pro":
+        return jsonify({"success": False, "error": "DDoS webhook alerts require an Elite Pro subscription."}), 403
+    return None
+
+
+@user_bp.route("/settings/webhook", methods=["GET"])
+def get_webhook_settings():
+    """Return non-sensitive webhook configuration status for Elite Pro users."""
+    denied = _require_elite_pro_json()
+    if denied:
+        return denied
+    return jsonify({"success": True, "webhook": get_user_webhook_config(g.user["id"])})
+
+
+@user_bp.route("/settings/webhook", methods=["POST"])
+def save_webhook_settings():
+    """Validate and save DDoS webhook URL and enabled flag for Elite Pro users."""
+    denied = _require_elite_pro_json()
+    if denied:
+        return denied
+
+    from webhook_alerts import validate_webhook_url
+
+    if request.is_json:
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"success": False, "error": "Invalid JSON payload."}), 400
+    else:
+        payload = request.form
+
+    raw_url = payload.get("url", "")
+    if not isinstance(raw_url, str):
+        return jsonify({"success": False, "error": "Webhook URL must be a string."}), 400
+    url = raw_url.strip()
+
+    raw_enabled = payload.get("enabled", False)
+    if isinstance(raw_enabled, str):
+        enabled = raw_enabled.strip().lower() in ("1", "true", "yes", "on")
+    elif isinstance(raw_enabled, bool):
+        enabled = raw_enabled
+    else:
+        return jsonify({"success": False, "error": "Invalid enabled value."}), 400
+
+    if url:
+        ok, err, _ = validate_webhook_url(url)
+        if not ok:
+            return jsonify({"success": False, "error": err}), 400
+    elif enabled:
+        return jsonify({"success": False, "error": "A valid webhook URL is required when enabling alerts."}), 400
+
+    if enabled:
+        current_cfg = get_user_webhook_config(g.user["id"])
+        if not current_cfg.get("has_secret"):
+            return jsonify({"success": False, "error": "Generate a signing secret before enabling webhook alerts."}), 400
+
+    save_user_webhook_config(g.user["id"], url=url, enabled=enabled)
+    return jsonify({"success": True, "webhook": get_user_webhook_config(g.user["id"])})
+
+
+@user_bp.route("/settings/webhook/secret", methods=["POST"])
+def generate_webhook_secret():
+    """Generate and persist a new webhook signing secret, returning it once."""
+    denied = _require_elite_pro_json()
+    if denied:
+        return denied
+
+    new_secret = secrets.token_urlsafe(32)
+    try:
+        save_user_webhook_config(g.user["id"], secret=new_secret)
+    except RuntimeError as exc:
+        return jsonify({"success": False, "error": str(exc)}), 503
+    return jsonify({
+        "success": True,
+        "secret": new_secret,
+        "webhook": get_user_webhook_config(g.user["id"]),
+    })
+
+
+@user_bp.route("/settings/webhook", methods=["DELETE"])
+@user_bp.route("/settings/webhook/remove", methods=["POST"])
+def remove_webhook_settings():
+    """Remove DDoS webhook configuration for Elite Pro users."""
+    denied = _require_elite_pro_json()
+    if denied:
+        return denied
+
+    delete_user_webhook_config(g.user["id"])
+    return jsonify({"success": True, "webhook": get_user_webhook_config(g.user["id"])})
 
 
 @user_bp.route("/settings/update", methods=["POST"])

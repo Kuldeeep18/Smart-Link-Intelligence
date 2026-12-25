@@ -225,6 +225,11 @@ def ensure_db():
     ensure_column("links", "max_clicks", "max_clicks INTEGER")
     ensure_column("links", "security_profile_id", "security_profile_id INTEGER")
 
+    # Ensure users webhook columns (#97)
+    ensure_column("users", "ddos_webhook_url", "ddos_webhook_url TEXT")
+    ensure_column("users", "ddos_webhook_secret", "ddos_webhook_secret TEXT")
+    ensure_column("users", "ddos_webhook_enabled", "ddos_webhook_enabled INTEGER DEFAULT 0")
+
     # Ensure links preview image and metadata columns
     ensure_column("links", "preview_image", "preview_image TEXT")
     ensure_column("links", "preview_title", "preview_title TEXT")
