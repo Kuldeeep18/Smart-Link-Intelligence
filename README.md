@@ -56,6 +56,10 @@ graph TD
 
 ## ⚙️ Local Installation & Setup
 
+For complete Linux, macOS, and Windows commands—including environment
+variables, database initialization, and admin account setup—see
+[`docs/SETUP.md`](docs/SETUP.md).
+
 ### Prerequisites
 - **Python 3.9 or higher** (required for standard-library `zoneinfo`)
 - `pip` and `git`
