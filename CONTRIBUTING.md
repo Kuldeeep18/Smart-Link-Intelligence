@@ -47,6 +47,10 @@ Every contribution follows this 4-step workflow:
 
 ## 🛠️ Setup Instructions
 
+For complete Linux, macOS, and Windows setup steps, environment-variable
+defaults, database initialization, and admin account setup, see
+[`docs/SETUP.md`](docs/SETUP.md).
+
 ### Dependencies & Requirements
 - **Python 3.9+** (required for standard-library `zoneinfo` in `utils.py`)
 - `pip` package manager
