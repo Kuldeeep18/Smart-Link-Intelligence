@@ -816,7 +816,7 @@
       if (!u.startsWith('http://') && !u.startsWith('https://')) {
         u = 'https://' + u;
       }
-      window.open(u, '_blank');
+      window.open(u, '_blank', 'noopener,noreferrer');
     } else {
       if (typeof window.showToast === 'function') {
         window.showToast('Please enter a target URL first.', 'warning');
