@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from collections import Counter, OrderedDict
 from email.message import EmailMessage
+from urllib.parse import urlparse
 from flask import request, session
 import config
 from database import query_db, execute_db
@@ -58,6 +59,27 @@ def sanitize_csv_cell(value):
     if value[0] in ("\t", "\r") or value.lstrip(" \t\r\n")[0] in ("=", "+", "-", "@"):
         return "'" + value
     return value
+
+
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}\Z")
+
+
+def is_valid_http_url(url) -> bool:
+    """Return True if url is a well-formed http:// or https:// URL with a network location."""
+    if not isinstance(url, str) or not url or url.strip() != url:
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in url):
+        return False
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
+def is_valid_hex_color(color) -> bool:
+    """Return True if color is a strict 6-digit hex color code (#RRGGBB)."""
+    return isinstance(color, str) and bool(HEX_COLOR_RE.fullmatch(color))
 
 
 def validate_password_strength(password: str) -> list[str]:
