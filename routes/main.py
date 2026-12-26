@@ -10,6 +10,7 @@ from decorators import login_required
 from database import query_db, get_user_preferences
 from config import MEMBERSHIP_TIERS, USER_SESSION_KEY
 from chatbot import get_chat_response
+from utils import escape_like_pattern
 
 main_bp = Blueprint('main', __name__)
 
@@ -62,18 +63,45 @@ def index():
     # Import here to avoid circular imports
     from admin_panel import track_user_activity
     
+    states = ("Active", "High Interest", "Decaying", "Inactive", "Paused")
+    rules = {"standard": "Standard", "progression": "Progressive",
+             "password_protected": "Password protected"}
+    q = request.args.get("q", "").strip()
+    state = request.args.get("state", "").strip()
+    rule = request.args.get("rule", "").strip()
+    if state not in states:
+        state = ""
+    if rule not in rules:
+        rule = ""
+
+    clauses = ["user_id = ?"]
+    params = [g.user["id"]]
+    if q:
+        pattern = escape_like_pattern(q)
+        clauses.append("(code LIKE ? ESCAPE '!' OR primary_url LIKE ? ESCAPE '!')")
+        params.extend([pattern, pattern])
+    if state:
+        clauses.append("CASE WHEN manually_paused THEN 'Paused' ELSE state END = ?")
+        params.append(state)
+    if rule:
+        clauses.append("behavior_rule = ?")
+        params.append(rule)
+    where = " AND ".join(clauses)
+    filtered_count = query_db(
+        "SELECT COUNT(*) AS count FROM links WHERE " + where, params, one=True
+    )["count"]
+
+    per_page = 10
+    total_pages = max(1, (filtered_count + per_page - 1) // per_page)
+    page = min(total_pages, max(1, request.args.get("page", 1, type=int)))
     links = query_db(
-        """
-        SELECT id, code, primary_url, returning_url, cta_url,
-               behavior_rule, state, created_at,
-               COALESCE(manually_paused, 0) AS manually_paused
-        FROM links
-        WHERE user_id = ?
-        ORDER BY created_at DESC, id DESC
-        """,
-        [g.user["id"]],
+        """SELECT id, code, primary_url, returning_url, cta_url,
+                  behavior_rule, state, created_at, COALESCE(manually_paused, 0) AS manually_paused
+           FROM links WHERE """ + where +
+        " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
+        params + [per_page, (page - 1) * per_page],
     )
-    
+
     # Get link status distribution for chart
     link_stats = query_db(
         """
@@ -97,13 +125,17 @@ def index():
     user_dict = dict(g.user) if g.user else {}
     user_tier = user_dict.get("membership_tier", "free")
     tier_info = MEMBERSHIP_TIERS.get(user_tier, MEMBERSHIP_TIERS["free"])
-    link_count = len(links)
+    # Quotas and the chart always cover the whole account.
+    link_count = sum(row["count"] for row in link_stats)
     
     # Track dashboard view
     track_user_activity(g.user["id"], "view_dashboard", "Viewed main dashboard")
     
     return render_template("index.html", 
-                           links=links, 
+                           links=links,
+                           q=q, state=state, rule=rule, states=states, rules=rules,
+                           page=page, total_pages=total_pages,
+                           filtered_count=filtered_count,
                            chart_data=chart_data, 
                            new_link=new_link,
                            tier_info=tier_info,

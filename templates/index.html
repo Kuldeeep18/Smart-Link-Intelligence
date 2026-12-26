@@ -6,7 +6,7 @@
     <!-- Main Content -->
     <div class="col-12">
       <!-- Header Section -->
-      <div class="d-flex justify-content-between align-items-center mb-4">
+      <div class="d-flex flex-column flex-md-row gap-3 justify-content-between align-items-md-center mb-4">
         <div>
           <h2 class="fw-bold mb-1">
             <i class="bi bi-speedometer2 me-2"></i>Dashboard
@@ -45,9 +45,10 @@
             Create standard links (Expires in {{ tier_info.validity_days }} days)
             {% endif %}
           </p>
+          <a class="d-inline-block mt-2" href="#dashboard-links">Search your links</a>
         </div>
         {% if user_tier != 'elite_pro' %}
-        <div class="d-flex gap-2">
+        <div class="d-flex flex-wrap gap-2">
           {% if user_tier == 'free' %}
           <a href="{{ url_for('user.upgrade') }}" class="btn btn-warning">
             <i class="bi bi-star-fill me-1"></i>Upgrade to Elite
@@ -153,7 +154,7 @@
               <!-- Social Media Branding & Link Preview Customization -->
               <div class="col-12">
                 <div class="p-3 rounded-4 border bg-light-subtle shadow-xs">
-                  <div class="d-flex align-items-center justify-content-between mb-3">
+                  <div class="d-flex flex-wrap gap-2 align-items-center justify-content-between mb-3">
                     <div class="d-flex align-items-center gap-2">
                       <span
                         class="badge bg-primary rounded-circle p-2 d-inline-flex align-items-center justify-content-center"
@@ -473,7 +474,45 @@
         </div>
       </div>
 
-      <!-- Quick Access to Analytics & Bulk Link Management -->
+      <section class="card shadow-sm border-0 mb-4" id="dashboard-links" aria-labelledby="links-heading">
+        <div class="card-body">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h3 id="links-heading" class="h5 mb-0">Filter your links</h3>
+            <span class="text-muted small">{{ filtered_count }} of {{ link_count }} links</span>
+          </div>
+          <form method="get" action="{{ url_for('main.index', _anchor='dashboard-links') }}"
+                class="row g-2 align-items-end mb-3" role="search" aria-label="Filter links">
+            <div class="col-12 col-lg">
+              <label class="form-label" for="link-query">Search</label>
+              <input class="form-control" type="search" id="link-query" name="q"
+                     value="{{ q }}" placeholder="Short code or destination URL">
+            </div>
+            <div class="col-12 col-sm-6 col-lg-2">
+              <label class="form-label" for="link-state">State</label>
+              <select class="form-select" id="link-state" name="state">
+                <option value="">All states</option>
+                {% for item in states %}
+                <option value="{{ item }}"{% if state == item %} selected{% endif %}>{{ item }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-12 col-sm-6 col-lg-3">
+              <label class="form-label" for="link-rule">Redirect rule</label>
+              <select class="form-select" id="link-rule" name="rule">
+                <option value="">All rules</option>
+                {% for value, label in rules.items() %}
+                <option value="{{ value }}"{% if rule == value %} selected{% endif %}>{{ label }}</option>
+                {% endfor %}
+              </select>
+            </div>
+            <div class="col-12 col-lg-auto d-flex gap-2">
+              <button type="submit" class="btn btn-primary">Apply</button>
+              <a class="btn btn-outline-secondary" href="{{ url_for('main.index', _anchor='dashboard-links') }}">Clear</a>
+            </div>
+          </form>
+        </div>
+      </section>
+
       {% if links %}
       <div class="card shadow-sm border-0 mb-4" id="dashboardLinksCard">
         <div class="card-header bg-white border-bottom d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -508,8 +547,8 @@
                 <tr>
                   <th style="width: 44px;">
                     <div class="form-check mb-0">
-                      <input class="form-check-input" type="checkbox" id="selectAllLinks" aria-label="Select all links">
-                      <label class="visually-hidden" for="selectAllLinks">Select all links</label>
+                      <input class="form-check-input" type="checkbox" id="selectAllLinks" aria-label="Select all links on this page">
+                      <label class="visually-hidden" for="selectAllLinks">Select all links on this page</label>
                     </div>
                   </th>
                   <th>Code</th>
@@ -573,7 +612,29 @@
           </div>
         </div>
       </div>
+      {% else %}
+            <p class="text-center text-muted py-4">
+              {% if link_count %}No links match your filters. Try a different search or clear the filters.
+              {% else %}Your first smart link will appear here.{% endif %}
+            </p>
+      {% endif %}
+      {% if total_pages > 1 %}
+      <nav class="d-flex flex-wrap gap-2 align-items-center justify-content-center border-top pt-3"
+           aria-label="Link pages">
+        {% if page > 1 %}
+        <a class="btn btn-sm btn-outline-primary" rel="prev"
+           href="{{ url_for('main.index', page=page-1, q=q, state=state, rule=rule, _anchor='dashboard-links') }}">Previous</a>
+        {% endif %}
+        <span class="small mx-2">Page {{ page }} of {{ total_pages }}</span>
+        {% if page < total_pages %}
+        <a class="btn btn-sm btn-outline-primary" rel="next"
+           href="{{ url_for('main.index', page=page+1, q=q, state=state, rule=rule, _anchor='dashboard-links') }}">Next</a>
+        {% endif %}
+      </nav>
+      {% endif %}
 
+      <!-- Quick Access to Analytics -->
+      {% if link_count %}
       <div class="card shadow-sm border-0">
         <div class="card-body">
           <div class="row align-items-center">
