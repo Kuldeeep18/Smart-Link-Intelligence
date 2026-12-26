@@ -927,8 +927,8 @@ def display_ad_to_users(ad_id):
                     INSERT INTO ad_display_assignments (ad_id, target_user_id)
                     VALUES (?, ?)
                 """, [ad_id, user_id])
-            except:
-                pass
+            except sqlite3.IntegrityError:
+                continue
         
         flash("Ad display assignments updated", "success")
         return redirect(url_for('admin.ads'))
