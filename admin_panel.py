@@ -20,7 +20,7 @@ from flask import Blueprint, render_template, request, session, redirect, url_fo
 from werkzeug.security import check_password_hash, generate_password_hash
 from config import ADMIN_SESSION_KEY, DATABASE
 from database import prune_expired_visits
-from utils import escape_like_pattern, sanitize_csv_cell
+from utils import escape_like_pattern, is_valid_hex_color, is_valid_http_url, sanitize_csv_cell
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
 
@@ -708,8 +708,8 @@ def create_ad_for_user(user_id):
         cta_text = request.form.get('cta_text', '').strip()
         cta_url = request.form.get('cta_url', '').strip()
         grid_position = _parse_grid_position(request.form.get('grid_position', 1))
-        background_color = request.form.get('background_color', '#667eea')
-        text_color = request.form.get('text_color', '#ffffff')
+        background_color = request.form.get('background_color', '#667eea').strip()
+        text_color = request.form.get('text_color', '#ffffff').strip()
         icon = request.form.get('icon', '🚀')
         
         if grid_position is None:
@@ -718,6 +718,14 @@ def create_ad_for_user(user_id):
 
         if not all([title, description, cta_text, cta_url]):
             flash("All fields are required", "danger")
+            return render_template('admin/create_ad_for_user.html', user=user)
+
+        if not is_valid_http_url(cta_url):
+            flash("Please enter a valid URL starting with http:// or https://", "danger")
+            return render_template('admin/create_ad_for_user.html', user=user)
+
+        if not is_valid_hex_color(background_color) or not is_valid_hex_color(text_color):
+            flash("Background and text colors must be valid 6-digit hex codes (e.g., #667eea).", "danger")
             return render_template('admin/create_ad_for_user.html', user=user)
         
         execute_db("""
@@ -768,7 +776,7 @@ def create_admin_ad():
             return render_template('admin/create_admin_ad.html')
         
         # Validate URL
-        if not cta_url.startswith(('http://', 'https://')):
+        if not is_valid_http_url(cta_url):
             flash("Please enter a valid URL starting with http:// or https://", "danger")
             return render_template('admin/create_admin_ad.html')
         
@@ -803,8 +811,11 @@ def create_admin_ad():
                 image_filename = unique_filename
         else:
             # Handle custom ad
-            background_color = request.form.get('background_color', '#667eea')
-            text_color = request.form.get('text_color', '#ffffff')
+            background_color = request.form.get('background_color', '#667eea').strip()
+            text_color = request.form.get('text_color', '#ffffff').strip()
+            if not is_valid_hex_color(background_color) or not is_valid_hex_color(text_color):
+                flash("Background and text colors must be valid 6-digit hex codes (e.g., #667eea).", "danger")
+                return render_template('admin/create_admin_ad.html')
             icon = request.form.get('icon', '🚀')
         
         # Create the ad

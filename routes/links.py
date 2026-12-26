@@ -26,7 +26,8 @@ from utils import (
     get_client_ip, hash_value, detect_region, detect_device, 
     get_detailed_location, parse_browser, parse_os, get_isp_info,
     classify_behavior, detect_suspicious, decide_target, evaluate_state,
-    trust_score, attention_decay, country_to_continent, normalize_isp, sanitize_csv_cell, escape_like_pattern
+    trust_score, attention_decay, country_to_continent, normalize_isp, sanitize_csv_cell, escape_like_pattern,
+    is_valid_http_url as _is_valid_http_url
 )
 
 links_bp = Blueprint('links', __name__)
@@ -886,19 +887,6 @@ def redirect_link(code):
     
     # Redirect to ads page for Free and Elite users
     return redirect(url_for("links.show_ads", code=code, target=target_url))
-
-
-def _is_valid_http_url(url) -> bool:
-    """Return True if url is a well-formed http:// or https:// URL with a network location."""
-    if not isinstance(url, str) or not url or url.strip() != url:
-        return False
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in url):
-        return False
-    try:
-        parsed = urlparse(url)
-    except ValueError:
-        return False
-    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
 
 
 def _get_allowed_link_targets(link) -> set:
