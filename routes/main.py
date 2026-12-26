@@ -73,7 +73,6 @@ def maintenance():
     )
 
 
-
 @main_bp.route("/dashboard")
 @login_required
 def index():
@@ -188,7 +187,6 @@ def index():
         user_tier=user_tier,
         preferences=get_user_preferences(g.user["id"])
     )
-
 
 
 @main_bp.route("/terms")
