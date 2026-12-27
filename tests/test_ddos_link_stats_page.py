@@ -92,8 +92,6 @@ class DDoSLinkStatsPageTests(unittest.TestCase):
 
     def _stats_page(self, link_id):
         response = self.client.get(f"/ddos-protection/stats/{link_id}")
-        print("STATS PAGE STATUS:", response.status_code)
-        print("REDIRECT LOCATION:", response.headers.get("Location"))
         self.assertEqual(response.status_code, 200)
         return response.get_data(as_text=True)
 

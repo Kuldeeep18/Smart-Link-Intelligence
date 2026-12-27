@@ -936,20 +936,28 @@ def get_ad_assignment_count(ad_id):
 
 @admin_bp.route('/ads/<int:ad_id>/display-to-users', methods=['GET', 'POST'])
 @admin_required
+
 def display_ad_to_users(ad_id):
     """Manage which users see this ad"""
-    ad = query_db("SELECT * FROM personalized_ads WHERE id = ?", [ad_id], one=True)
+    ad = query_db(
+        "SELECT * FROM personalized_ads WHERE id = ?",
+        [ad_id],
+        one=True
+    )
+
     if not ad:
         flash("Ad not found", "danger")
         return redirect(url_for('admin.ads'))
-    
+
     if request.method == 'POST':
-        # Get selected user IDs from form
         selected_user_ids = request.form.getlist('user_ids')
-        
+
         # Clear existing assignments for this ad
-        execute_db("DELETE FROM ad_display_assignments WHERE ad_id = ?", [ad_id])
-        
+        execute_db(
+            "DELETE FROM ad_display_assignments WHERE ad_id = ?",
+            [ad_id]
+        )
+
         # Add new assignments
         for user_id in selected_user_ids:
             try:
@@ -959,47 +967,47 @@ def display_ad_to_users(ad_id):
                 """, [ad_id, user_id])
             except sqlite3.IntegrityError:
                 continue
-        
+
         flash("Ad display assignments updated", "success")
         return redirect(url_for('admin.ads'))
-    
-    # Get all users for the selection list
-    users_list = query_db("SELECT id, username, email, membership_tier FROM users ORDER BY username ASC")
-    
-    # Get currently assigned users
-    assigned_users = query_db("SELECT target_user_id FROM ad_display_assignments WHERE ad_id = ?", [ad_id])
-    assigned_user_ids = [row['target_user_id'] for row in assigned_users]
 
-    # Get all users for the selection list
+    # Fetch users once
     users_list = query_db("""
         SELECT id, username, email, membership_tier, premium_expires_at
         FROM users
         ORDER BY username ASC
     """)
 
-    # Get currently assigned users
+    # Fetch existing assignments once
     assigned_users = query_db(
         "SELECT target_user_id FROM ad_display_assignments WHERE ad_id = ?",
         [ad_id]
     )
-    assigned_user_ids = [row['target_user_id'] for row in assigned_users]
+    assigned_user_ids = {row['target_user_id'] for row in assigned_users}
+
     free_users = []
     elite_users = []
 
-    # Process users into tiers for the template
+    # Process users using their effective membership tier
     for u in users_list:
         user_dict = dict(u)
         tier = get_effective_tier(user_dict)
+
+        # Restore assignment status for the template
+        user_dict['is_assigned'] = user_dict['id'] in assigned_user_ids
+
         if tier == 'elite':
             elite_users.append(user_dict)
         else:
             free_users.append(user_dict)
-            
-    return render_template('admin/display_ad_to_users.html', 
-                         ad=dict(ad), 
-                         free_users=free_users,
-                         elite_users=elite_users,
-                         assigned_count=len(assigned_user_ids))
+
+    return render_template(
+        'admin/display_ad_to_users.html',
+        ad=dict(ad),
+        free_users=free_users,
+        elite_users=elite_users,
+        assigned_count=len(assigned_user_ids)
+    )
 
 @admin_bp.route('/broadcast', methods=['GET', 'POST'])
 @admin_required
