@@ -9,13 +9,16 @@ function exportToExcel() {
     // Trigger Excel download preserving active overview query filters
     const params = new URLSearchParams(window.location.search);
     const exportParams = new URLSearchParams();
+
     for (const key of ['q', 'state', 'behavior_rule']) {
         const value = params.get(key);
         if (value) {
             exportParams.set(key, value);
         }
     }
+
     const qs = exportParams.toString();
+
     window.location.href = qs
         ? `/analytics-overview/export-excel?${qs}`
         : '/analytics-overview/export-excel';
@@ -26,6 +29,7 @@ function exportToExcel() {
         exportBtn.disabled = false;
     }, 2000);
 }
+
 
 function deleteLink(linkId, linkCode, deleteBtn) {
     // Show confirmation dialog
@@ -48,7 +52,6 @@ function deleteLink(linkId, linkCode, deleteBtn) {
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                // Show success message
                 showAlert('success', data.message);
 
                 // Remove the row from table with animation
@@ -65,12 +68,11 @@ function deleteLink(linkId, linkCode, deleteBtn) {
                     // Check if table is empty and show empty state
                     const tbody = document.querySelector('tbody');
                     if (tbody.children.length === 0) {
-                        location.reload(); // Reload to show empty state
+                        location.reload();
                     }
                 }, 300);
 
             } else {
-                // Show error message
                 showAlert('danger', data.message);
 
                 // Reset button
@@ -88,15 +90,19 @@ function deleteLink(linkId, linkCode, deleteBtn) {
         });
 }
 
+
 function updateSerialNumbers() {
     const rows = document.querySelectorAll('tbody tr');
+
     rows.forEach((row, index) => {
         const serialCell = row.querySelector('td:first-child span');
+
         if (serialCell) {
             serialCell.textContent = index + 1;
         }
     });
 }
+
 
 function showAlert(type, message) {
     if (typeof window.showToast === 'function') {
@@ -110,6 +116,7 @@ function showAlert(type, message) {
 
     const textNode = document.createTextNode(String(message ?? ''));
     const closeBtn = document.createElement('button');
+
     closeBtn.type = 'button';
     closeBtn.className = 'btn-close';
     closeBtn.setAttribute('data-bs-dismiss', 'alert');
@@ -125,10 +132,13 @@ function showAlert(type, message) {
     }, 5000);
 }
 
+
 // Initialize when page loads
 document.addEventListener('DOMContentLoaded', function () {
-    // Add event listeners for delete buttons
+
+    // Add event listeners for delete and edit buttons
     document.addEventListener('click', function (e) {
+
         if (e.target.closest('.delete-link-btn')) {
             const deleteBtn = e.target.closest('.delete-link-btn');
             const linkId = deleteBtn.dataset.linkId;
@@ -137,9 +147,10 @@ document.addEventListener('DOMContentLoaded', function () {
             deleteLink(linkId, linkCode, deleteBtn);
         }
 
-        // Add event listeners for edit buttons
+        // Edit Link Modal
         if (e.target.closest('.edit-link-btn')) {
             const editBtn = e.target.closest('.edit-link-btn');
+
             const linkId = editBtn.dataset.linkId;
             const linkCode = editBtn.dataset.linkCode;
             const primaryUrl = editBtn.dataset.primaryUrl;
@@ -147,19 +158,23 @@ document.addEventListener('DOMContentLoaded', function () {
             const ctaUrl = editBtn.dataset.ctaUrl;
             const behaviorRule = editBtn.dataset.behaviorRule;
 
-            // Fill extended edit fields (#61)
+            // Populate extended edit fields
             const setValue = (id, value) => {
                 const el = document.getElementById(id);
-                if (el) el.value = value || '';
+                if (el) {
+                    el.value = value || '';
+                }
             };
+
             setValue('editPreviewTitle', editBtn.dataset.previewTitle);
             setValue('editPreviewDescription', editBtn.dataset.previewDescription);
             setValue('editPreviewImage', editBtn.dataset.previewImage);
             setValue('editBehaviorRuleId', editBtn.dataset.behaviorRuleId);
+            setValue('editMaxClicks', editBtn.dataset.maxClicks);
             setValue('editSecurityProfileId', '');
             setValue('editExpiresAt', toDateTimeLocalValue(editBtn.dataset.expiresAt));
 
-            // Fill modal
+            // Populate modal
             document.getElementById('editLinkId').value = linkId;
             document.getElementById('modalLinkCode').textContent = linkCode;
             document.getElementById('editPrimaryUrl').value = primaryUrl;
@@ -168,31 +183,41 @@ document.addEventListener('DOMContentLoaded', function () {
 
             // Set behavior rule
             const ruleSelect = document.getElementById('editBehaviorRule');
+
             if (ruleSelect) {
                 ruleSelect.value = behaviorRule;
-                // Trigger change event to show/hide fields
                 ruleSelect.dispatchEvent(new Event('change'));
             }
 
             // Show modal
-            const editModal = new bootstrap.Modal(document.getElementById('editLinkModal'));
+            const editModal = new bootstrap.Modal(
+                document.getElementById('editLinkModal')
+            );
+
             editModal.show();
         }
     });
 
+
     // Handle Behavior Rule Change
     const ruleSelect = document.getElementById('editBehaviorRule');
+
     if (ruleSelect) {
         ruleSelect.addEventListener('change', function () {
             const rule = this.value;
             const progressiveFields = document.getElementById('progressiveFields');
             const passwordFields = document.getElementById('passwordFields');
 
-            // Hide all first
-            if (progressiveFields) progressiveFields.style.display = 'none';
-            if (passwordFields) passwordFields.style.display = 'none';
+            // Hide all fields first
+            if (progressiveFields) {
+                progressiveFields.style.display = 'none';
+            }
 
-            // Show relevant
+            if (passwordFields) {
+                passwordFields.style.display = 'none';
+            }
+
+            // Show fields relevant to selected rule
             if (rule === 'progression' && progressiveFields) {
                 progressiveFields.style.display = 'block';
             } else if (rule === 'password_protected' && passwordFields) {
@@ -201,10 +226,13 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // Handle save button click
+
+    // Handle Save button click
     const saveBtn = document.getElementById('saveLinkBtn');
+
     if (saveBtn) {
         saveBtn.addEventListener('click', function () {
+
             const linkId = document.getElementById('editLinkId').value;
             const primaryUrl = document.getElementById('editPrimaryUrl').value;
             const returningUrl = document.getElementById('editReturningUrl').value;
@@ -221,16 +249,28 @@ document.addEventListener('DOMContentLoaded', function () {
             // Validate progressive fields
             if (behaviorRule === 'progression') {
                 if (!returningUrl || !ctaUrl) {
-                    showAlert('danger', 'Returning URL and CTA URL are required for Progressive Redirect');
+                    showAlert(
+                        'danger',
+                        'Returning URL and CTA URL are required for Progressive Redirect'
+                    );
                     return;
                 }
             }
 
-            // Validate password for NEW password protection (if switching to it)
-            // We can't easily check if it HAS a password already without more data, so we rely on user to enter it if needed.
-            if (behaviorRule === 'password_protected') {
-                // Ideally we'd validte if password is provided if it wasn't before, but backend handles update logic.
-                // We'll trust the user to enter a password if they want to set/change it.
+            // Validate Max Clicks before changing the button state
+            const maxClicks = document.getElementById('editMaxClicks');
+            let maxClicksValue = '';
+
+            if (maxClicks) {
+                maxClicksValue = maxClicks.value.trim();
+
+                if (
+                    maxClicksValue !== '' &&
+                    (!/^[0-9]+$/.test(maxClicksValue) || Number(maxClicksValue) < 1)
+                ) {
+                    showAlert('danger', 'Max Clicks must be a positive integer.');
+                    return;
+                }
             }
 
             // Show loading state
@@ -244,25 +284,43 @@ document.addEventListener('DOMContentLoaded', function () {
                 returning_url: returningUrl,
                 cta_url: ctaUrl,
                 behavior_rule: behaviorRule,
-                password: password
+                password: password,
+                max_clicks: maxClicksValue
             };
 
-            // Extended editable settings (#61)
+            // Extended editable settings
             const previewTitle = document.getElementById('editPreviewTitle');
             const previewDescription = document.getElementById('editPreviewDescription');
             const previewImage = document.getElementById('editPreviewImage');
             const behaviorRuleId = document.getElementById('editBehaviorRuleId');
             const securityProfileId = document.getElementById('editSecurityProfileId');
             const expiresAt = document.getElementById('editExpiresAt');
-            if (previewTitle) payload.preview_title = previewTitle.value;
-            if (previewDescription) payload.preview_description = previewDescription.value;
-            if (previewImage) payload.preview_image = previewImage.value.trim();
-            if (behaviorRuleId) payload.behavior_rule_id = behaviorRuleId.value;
+
+            if (previewTitle) {
+                payload.preview_title = previewTitle.value;
+            }
+
+            if (previewDescription) {
+                payload.preview_description = previewDescription.value;
+            }
+
+            if (previewImage) {
+                payload.preview_image = previewImage.value.trim();
+            }
+
+            if (behaviorRuleId) {
+                payload.behavior_rule_id = behaviorRuleId.value;
+            }
+
             // Empty security profile selection means "keep current".
             if (securityProfileId && securityProfileId.value) {
-                payload.security_profile_id = securityProfileId.value === 'none' ? '' : securityProfileId.value;
+                payload.security_profile_id =
+                    securityProfileId.value === 'none' ? '' : securityProfileId.value;
             }
-            if (expiresAt) payload.expires_at = expiresAt.value;
+
+            if (expiresAt) {
+                payload.expires_at = expiresAt.value;
+            }
 
             // Send update request
             fetch('/update-link', {
@@ -276,7 +334,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 .then(data => {
                     if (data.success) {
                         showAlert('success', data.message);
-                        // Reload after a short delay to show updated data
+
+                        // Reload to show updated data
                         setTimeout(() => location.reload(), 1000);
                     } else {
                         showAlert('danger', data.message);
@@ -294,29 +353,45 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 });
 
+
 // Convert a stored ISO expiry (naive UTC) into a datetime-local input value.
 function toDateTimeLocalValue(iso) {
-    if (!iso) return '';
+    if (!iso) {
+        return '';
+    }
+
     const match = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/.exec(iso);
-    if (!match) return '';
+
+    if (!match) {
+        return '';
+    }
+
     return match[1] + 'T' + match[2];
 }
 
-// Pause / resume buttons (#61)
+
+// Pause / resume buttons
 document.addEventListener('click', function (e) {
     const btn = e.target.closest('.toggle-pause-btn');
-    if (!btn) return;
+
+    if (!btn) {
+        return;
+    }
+
     e.preventDefault();
 
     const linkId = btn.dataset.linkId;
     const wasPaused = btn.dataset.paused === '1';
     const originalHtml = btn.innerHTML;
+
     btn.disabled = true;
     btn.innerHTML = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span>';
 
     fetch('/toggle-link/' + encodeURIComponent(linkId), {
         method: 'POST',
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        headers: {
+            'X-Requested-With': 'XMLHttpRequest'
+        }
     })
         .then(response => response.json().then(data => ({ ok: response.ok, data })))
         .then(({ data }) => {
@@ -324,7 +399,11 @@ document.addEventListener('click', function (e) {
                 showAlert('success', data.message);
                 setTimeout(() => location.reload(), 800);
             } else {
-                showAlert('danger', data.message || (wasPaused ? 'Could not resume link' : 'Could not pause link'));
+                showAlert(
+                    'danger',
+                    data.message || (wasPaused ? 'Could not resume link' : 'Could not pause link')
+                );
+
                 btn.innerHTML = originalHtml;
                 btn.disabled = false;
             }
@@ -332,6 +411,7 @@ document.addEventListener('click', function (e) {
         .catch(error => {
             console.error('Error:', error);
             showAlert('danger', 'An error occurred while updating the link status');
+
             btn.innerHTML = originalHtml;
             btn.disabled = false;
         });

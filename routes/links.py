@@ -2267,7 +2267,7 @@ def analytics_overview():
         """SELECT id, code, primary_url, returning_url, cta_url,
                   behavior_rule, state, created_at, preview_title,
                   preview_description, preview_image, behavior_rule_id,
-                  expires_at, auto_disabled,
+                  expires_at, auto_disabled, max_clicks,
                   COALESCE(manually_paused, 0) AS manually_paused
            FROM links WHERE """
         + where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
