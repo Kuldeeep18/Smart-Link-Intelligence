@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import csv
+import hashlib
 import html
 import hmac
 import io
@@ -2514,6 +2515,135 @@ def export_csv(code_id):
         output.getvalue(),
         mimetype="text/csv",
         headers={"Content-disposition": f"attachment; filename=analytics_{code_id}.csv"}
+    )
+
+
+def _resolve_api_analytics_actor():
+    """Authenticate an API analytics export via session cookie, admin session, or Bearer API key."""
+    is_admin = bool(session.get(ADMIN_SESSION_KEY))
+    user = g.get("user")
+    if user:
+        return user["id"], is_admin, None
+    if is_admin:
+        return None, True, None
+
+    auth_header = request.headers.get("Authorization", "")
+    if auth_header.startswith("Bearer "):
+        raw_token = auth_header[7:].strip()
+        if not raw_token:
+            return None, False, (jsonify({"error": "Authentication required"}), 401)
+        candidate_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+        key_row = query_db(
+            "SELECT id, user_id, key_hash, revoked_at FROM api_keys WHERE key_hash = ?",
+            [candidate_hash],
+            one=True,
+        )
+        if not key_row or not hmac.compare_digest(key_row["key_hash"], candidate_hash):
+            return None, False, (jsonify({"error": "Invalid API key"}), 401)
+        if key_row["revoked_at"] is not None:
+            return None, False, (jsonify({"error": "API key has been revoked"}), 401)
+        execute_db(
+            "UPDATE api_keys SET last_used_at = ? WHERE id = ?",
+            [utcnow().isoformat(), key_row["id"]],
+        )
+        return key_row["user_id"], False, None
+
+    return None, False, (jsonify({"error": "Authentication required"}), 401)
+
+
+def _find_link_by_code_or_id(code_or_id):
+    """Look up a link by short code first, falling back to positive integer ID."""
+    key = (code_or_id or "").strip()
+    if not key:
+        return None
+    link = query_db("SELECT * FROM links WHERE code = ?", [key], one=True)
+    if link:
+        return link
+    if key.isascii() and key.isdigit():
+        numeric_id = int(key)
+        if 1 <= numeric_id <= (1 << 63) - 1:
+            return query_db("SELECT * FROM links WHERE id = ?", [numeric_id], one=True)
+    return None
+
+
+def _safe_csv_filename_part(value, fallback="link"):
+    """Sanitize a link identifier for safe inclusion in Content-Disposition filenames."""
+    cleaned = re.sub(r"[^A-Za-z0-9_-]+", "-", str(value or "")).strip("-")
+    return cleaned or fallback
+
+
+def _format_csv_cell(value):
+    """Convert a database field to a formula-safe CSV string value."""
+    if value is None:
+        return ""
+    return sanitize_csv_cell(str(value))
+
+
+@links_bp.route("/api/links/<code_or_id>/export-csv", methods=["GET"])
+def api_export_link_analytics_csv(code_or_id):
+    """Export per-click analytics for a single link as an RFC 4180 CSV file."""
+    actor_user_id, is_admin, auth_error = _resolve_api_analytics_actor()
+    if auth_error is not None:
+        return auth_error
+
+    link = _find_link_by_code_or_id(code_or_id)
+    if not link:
+        return jsonify({"error": "Link not found"}), 404
+
+    if not is_admin and link["user_id"] != actor_user_id:
+        return jsonify({"error": "Forbidden"}), 403
+
+    retention_clause, retention_params = visit_retention_clause(link["user_id"])
+    visits = query_db(
+        """
+        SELECT ts, referrer, user_agent, browser, os, country
+        FROM visits
+        WHERE link_id = ?{retention_clause}
+        ORDER BY ts DESC, id DESC
+        """.format(retention_clause=retention_clause),
+        [link["id"]] + retention_params,
+    )
+
+    output = io.StringIO(newline="")
+    writer = csv.writer(output, dialect="excel", lineterminator="\r\n")
+    writer.writerow(["Timestamp", "Referrer", "User Agent", "Browser", "OS", "Country"])
+    for visit in visits:
+        writer.writerow([
+            _format_csv_cell(visit["ts"]),
+            _format_csv_cell(visit["referrer"]),
+            _format_csv_cell(visit["user_agent"]),
+            _format_csv_cell(visit["browser"]),
+            _format_csv_cell(visit["os"]),
+            _format_csv_cell(visit["country"]),
+        ])
+
+    from admin_panel import log_admin_activity, track_user_activity
+
+    if actor_user_id is not None:
+        track_user_activity(
+            actor_user_id,
+            "export_analytics",
+            f"Exported click analytics (CSV) for link: {link['code']}",
+        )
+    elif is_admin:
+        log_admin_activity(
+            "export_analytics",
+            "link",
+            link["id"],
+            f"Exported click analytics (CSV) for link: {link['code']}",
+        )
+
+    safe_code = _safe_csv_filename_part(link["code"], fallback=str(link["id"]))
+    filename = f"link-analytics-{safe_code}.csv"
+    return Response(
+        output.getvalue(),
+        status=200,
+        mimetype="text/csv",
+        headers={
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
     )
 
 

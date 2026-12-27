@@ -600,6 +600,17 @@
                       <a class="btn btn-outline-primary" href="{{ url_for('links.analytics', code=link.code) }}" title="View analytics for {{ link.code }}" aria-label="View analytics for {{ link.code }}">
                         <i class="bi bi-bar-chart" aria-hidden="true"></i>
                       </a>
+                      <button
+                        type="button"
+                        class="btn btn-outline-secondary export-link-analytics-csv-btn"
+                        data-export-url="{{ url_for('links.api_export_link_analytics_csv', code_or_id=link.code) }}"
+                        data-export-code="{{ link.code }}"
+                        title="Export click analytics CSV for {{ link.code }}"
+                        aria-label="Export click analytics CSV for {{ link.code }}"
+                      >
+                        <i class="bi bi-download" aria-hidden="true"></i>
+                        <span class="d-none d-xl-inline ms-1">Export CSV</span>
+                      </button>
                       <a class="btn btn-outline-success" href="{{ url_for('links.redirect_link', code=link.code) }}" target="_blank" rel="noopener noreferrer" title="Open link {{ link.code }}" aria-label="Open link {{ link.code }}">
                         <i class="bi bi-box-arrow-up-right" aria-hidden="true"></i>
                       </a>
@@ -941,5 +952,6 @@
 </script>
 <script src="{{ url_for('static', filename='js/link_management.js') }}"></script>
 <script src="{{ url_for('static', filename='js/bulk_links.js') }}"></script>
+<script src="{{ url_for('static', filename='js/link_analytics_csv_export.js') }}"></script>
 
 {% endblock %}

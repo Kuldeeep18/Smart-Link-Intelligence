@@ -211,6 +211,16 @@
                     title="Detailed Analytics">
                     <i class="bi bi-bar-chart"></i>
                   </a>
+                  <button
+                    type="button"
+                    class="btn btn-outline-secondary export-link-analytics-csv-btn"
+                    data-export-url="{{ url_for('links.api_export_link_analytics_csv', code_or_id=link.code) }}"
+                    data-export-code="{{ link.code }}"
+                    title="Export Click Analytics CSV"
+                    aria-label="Export click analytics CSV for {{ link.code }}"
+                  >
+                    <i class="bi bi-filetype-csv" aria-hidden="true"></i>
+                  </button>
                   <a class="btn btn-outline-success" href="{{ url_for('links.redirect_link', code=link.code) }}"
                     target="_blank" rel="noopener noreferrer" title="Open Link">
                     <i class="bi bi-box-arrow-up-right"></i>
@@ -433,5 +443,6 @@
 </div>
 
 <script src="{{ url_for('static', filename='js/analytics.js') }}"></script>
+<script src="{{ url_for('static', filename='js/link_analytics_csv_export.js') }}"></script>
 
 {% endblock %}

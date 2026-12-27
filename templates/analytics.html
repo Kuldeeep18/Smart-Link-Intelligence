@@ -1004,6 +1004,16 @@
             <p class="small text-muted mb-0 mt-1">Click on any row to view full details</p>
           </div>
           <div class="d-flex align-items-center gap-2">
+            <button
+              type="button"
+              id="exportLinkAnalyticsCsvBtn"
+              class="btn btn-outline-light btn-sm export-link-analytics-csv-btn"
+              data-export-url="{{ url_for('links.api_export_link_analytics_csv', code_or_id=link.code) }}"
+              data-export-code="{{ link.code }}"
+              aria-label="Export click analytics CSV for {{ link.code }}"
+            >
+              <i class="bi bi-filetype-csv me-1" aria-hidden="true"></i>Export CSV
+            </button>
             <a href="{{ url_for('links.export_link_analytics_excel', code_id=link.code) }}"
               class="btn btn-outline-light btn-sm">
               <svg width="14" height="14" fill="currentColor" class="me-1" viewBox="0 0 16 16">
@@ -1614,6 +1624,7 @@
     }
   </script>
   <script src="{{ url_for('static', filename='js/ui_feedback.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/link_analytics_csv_export.js') }}"></script>
   <script src="{{ url_for('static', filename='js/main.js') }}?v={{ range(1, 99999) | random }}"></script>
 </body>
 
