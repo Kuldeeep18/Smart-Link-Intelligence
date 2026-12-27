@@ -31,7 +31,7 @@
             <li class="text-muted"><i class="bi bi-x-lg me-2"></i>No Progressive Redirects</li>
             <li class="text-muted"><i class="bi bi-x-lg me-2"></i>No Password Protection</li>
           </ul>
-          {% if g.user['membership_tier'] == 'free' %}
+          {% if effective_tier == 'free' %}
           <button type="button" class="btn btn-lg btn-outline-secondary w-100" disabled>Current Plan</button>
           {% else %}
           <button type="button" class="btn btn-lg btn-outline-primary w-100" disabled>Included</button>
@@ -57,7 +57,7 @@
             <li><i class="bi bi-check-lg me-2 text-success"></i>Progressive Redirects</li>
             <li><i class="bi bi-check-lg me-2 text-success"></i>Password Protection</li>
           </ul>
-          {% if g.user['membership_tier'] == 'elite' %}
+          {% if effective_tier == 'elite' %}
           <button type="button" class="btn btn-lg btn-warning w-100" disabled>Current Plan</button>
           {% else %}
           <form method="POST" action="{{ url_for('user.process_upgrade') }}">
@@ -87,7 +87,7 @@
             <li><i class="bi bi-check-lg me-2 text-success"></i>Progressive Redirects</li>
             <li><i class="bi bi-check-lg me-2 text-success"></i>Password Protection</li>
           </ul>
-          {% if g.user['membership_tier'] == 'elite_pro' %}
+          {% if effective_tier == 'elite_pro' %}
           <button type="button" class="btn btn-lg btn-primary w-100" disabled>Current Plan</button>
           {% else %}
           <form method="POST" action="{{ url_for('user.process_upgrade') }}">

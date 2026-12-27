@@ -46,9 +46,20 @@ class PauseAndEditLinkTests(unittest.TestCase):
 
         conn = self._conn()
         for name, tier in (("alice", "elite_pro"), ("bob", "free"), ("carol", "elite")):
+            expiry = (
+                (utcnow() + timedelta(days=30)).isoformat()
+                if tier == "elite_pro"
+                else None
+            )
             conn.execute(
-                "INSERT INTO users (username, email, password_hash, membership_tier) VALUES (?, ?, ?, ?)",
-                (name, f"{name}@example.com", "hash", tier),
+                """
+                INSERT INTO users (
+                    username, email, password_hash,
+                    membership_tier, premium_expires_at
+                )
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (name, f"{name}@example.com", "hash", tier, expiry),
             )
         self.alice = conn.execute("SELECT id FROM users WHERE username='alice'").fetchone()[0]
         self.bob = conn.execute("SELECT id FROM users WHERE username='bob'").fetchone()[0]

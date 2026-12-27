@@ -11,7 +11,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 from functools import wraps
 from database import query_db, execute_db
 from config import DATABASE, MEMBERSHIP_TIERS
-from utils import hash_value, _env_int
+from utils import hash_value, _env_int, get_effective_tier
 
 # Create Blueprint for DDoS protection routes
 ddos_bp = Blueprint('ddos', __name__, url_prefix='/ddos-protection')
@@ -125,11 +125,8 @@ def ddos_required(f):
             flash("Please log in to continue", "warning")
             return redirect(url_for("auth.login"))
             
-        # Check Membership safely
         user_dict = dict(g.user)
-        user_tier = user_dict.get("membership_tier", "free")
-        
-        # ddos_protection key in MEMBERSHIP_TIERS defines access
+        user_tier = get_effective_tier(user_dict)
         tier_data = MEMBERSHIP_TIERS.get(user_tier, MEMBERSHIP_TIERS["free"])
         if not tier_data.get("ddos_protection", False):
             flash("DDoS Protection is exclusive to Elite Pro members. Please upgrade to access this feature.", "warning")

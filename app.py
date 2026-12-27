@@ -23,6 +23,7 @@ from routes.links import links_bp
 from routes.user import user_bp
 from routes.ads import ads_bp
 from routes.api import api_bp
+from utils import get_effective_tier
 # Note: Analytics routes temporarily integrated into other modules due to file system issues
 
 
@@ -110,16 +111,33 @@ def create_app() -> Flask:
     @app.context_processor
     def inject_global_data():
         if g.user:
-            rules = query_db("SELECT * FROM behavior_rules WHERE user_id = ? ORDER BY is_default DESC, rule_name ASC", [g.user["id"]])
-            
-            # Security profiles are for elite_pro only
+            rules = query_db(
+                "SELECT * FROM behavior_rules WHERE user_id = ? ORDER BY is_default DESC, rule_name ASC",
+                [g.user["id"]]
+            )
+
             profiles = []
             user_data = dict(g.user)
-            if user_data.get("membership_tier") == "elite_pro":
-                profiles = query_db("SELECT * FROM security_profiles WHERE user_id = ? ORDER BY is_default DESC, profile_name ASC", [g.user["id"]])
-                
-            return dict(behavior_rules=rules, security_profiles=profiles)
-        return dict(behavior_rules=[], security_profiles=[])
+            effective_tier = get_effective_tier(user_data)
+
+            # Security profiles are for active Elite Pro only
+            if effective_tier == "elite_pro":
+                profiles = query_db(
+                    "SELECT * FROM security_profiles WHERE user_id = ? ORDER BY is_default DESC, profile_name ASC",
+                    [g.user["id"]]
+                )
+
+            return dict(
+                behavior_rules=rules,
+                security_profiles=profiles,
+                effective_tier=effective_tier
+            )
+
+        return dict(
+            behavior_rules=[],
+            security_profiles=[],
+            effective_tier="free"
+        )
         
     return app
 

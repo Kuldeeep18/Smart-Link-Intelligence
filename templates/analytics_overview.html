@@ -10,7 +10,7 @@
       <p class="text-muted mb-0">Comprehensive analytics and management for all your smart links</p>
     </div>
     <div class="text-end">
-      {% if g.user.is_premium %}
+      {% if effective_tier != 'free' %}
       <span class="badge bg-warning text-dark">
         <i class="bi bi-crown-fill me-1"></i>LinkPro Elite
       </span>
@@ -205,8 +205,7 @@
                 </span>
               </td>
               <td>
-                {% set user_tier = g.user.membership_tier if g.user.membership_tier else 'free' %}
-                {% if user_tier == 'elite_pro' %}
+                {% if effective_tier == 'elite_pro' %}
                 <span class="badge bg-warning text-dark">
                   <i class="bi bi-crown-fill me-1"></i>Ad-Free
                 </span>
@@ -394,7 +393,7 @@
             <div class="form-text">This is the main destination for new visitors.</div>
           </div>
 
-          {% set edit_user_tier = g.user.membership_tier if g.user and g.user.membership_tier else 'free' %}
+          {% set edit_user_tier = effective_tier %}
 
           <div class="mb-3">
             <label for="editBehaviorRule" class="form-label fw-bold small">Behavior Rule</label>

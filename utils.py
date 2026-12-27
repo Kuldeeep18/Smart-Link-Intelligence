@@ -1075,9 +1075,44 @@ def get_isp_info(ip: str) -> dict:
                 result['org'] = data['org']
     except Exception:
         pass
-
     isp_cache.set(lookup_ip, result)
     if canonical_ip != lookup_ip:
         isp_cache.set(canonical_ip, result)
 
     return result
+
+
+def get_effective_tier(user_row):
+    """
+    Return the user's effective membership tier.
+    Expired or unverifiable paid memberships fall back to free.
+    """
+    if not user_row:
+        return "free"
+
+    tier = user_row["membership_tier"] or "free"
+
+    if tier == "free":
+        return "free"
+
+    expires_at = user_row["premium_expires_at"]
+
+    if not expires_at:
+        return "free"
+
+    try:
+        expiry = datetime.fromisoformat(
+            expires_at.replace("Z", "+00:00")
+        )
+
+        # Treat naive timestamps as UTC.
+        if expiry.tzinfo is None:
+            expiry = expiry.replace(tzinfo=timezone.utc)
+
+        if expiry <= datetime.now(timezone.utc):
+            return "free"
+
+    except (ValueError, TypeError, AttributeError):
+        return "free"
+
+    return tier

@@ -20,7 +20,13 @@ from flask import Blueprint, render_template, request, session, redirect, url_fo
 from werkzeug.security import check_password_hash, generate_password_hash
 from config import ADMIN_SESSION_KEY, DATABASE
 from database import prune_expired_visits
-from utils import escape_like_pattern, is_valid_hex_color, is_valid_http_url, sanitize_csv_cell
+from utils import (
+    escape_like_pattern,
+    is_valid_hex_color,
+    is_valid_http_url,
+    sanitize_csv_cell,
+    get_effective_tier,
+)
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
 
@@ -298,13 +304,21 @@ def admin_logout():
 def dashboard():
     """Admin dashboard with overview statistics"""
     # Get overview statistics
+    all_users = query_db(
+        "SELECT membership_tier, premium_expires_at FROM users"
+    )
+
+    premium_users = sum(
+        1 for user in all_users
+        if get_effective_tier(user) != 'free'
+    )
     stats = {
         'total_users': query_db("SELECT COUNT(*) as count FROM users", one=True)['count'],
         'total_links': query_db("SELECT COUNT(*) as count FROM links", one=True)['count'],
         'total_visits': query_db("SELECT COUNT(*) as count FROM visits", one=True)['count'],
         'total_ads': query_db("SELECT COUNT(*) as count FROM personalized_ads", one=True)['count'],
         'active_ads': query_db("SELECT COUNT(*) as count FROM personalized_ads WHERE is_active = 1", one=True)['count'],
-        'premium_users': query_db("SELECT COUNT(*) as count FROM users WHERE is_premium = 1", one=True)['count'],
+        'premium_users': premium_users
     }
     
     # Calculate total revenue from ad impressions
@@ -346,13 +360,21 @@ def dashboard():
 def live_stats():
     """Return current statistics in JSON for AJAX polling"""
     try:
+        all_users = query_db(
+            "SELECT membership_tier, premium_expires_at FROM users"
+        )
+
+        premium_users = sum(
+            1 for user in all_users
+            if get_effective_tier(user) != 'free'
+        )
         stats = {
             'total_users': query_db("SELECT COUNT(*) as count FROM users", one=True)['count'],
             'total_links': query_db("SELECT COUNT(*) as count FROM links", one=True)['count'],
             'total_visits': query_db("SELECT COUNT(*) as count FROM visits", one=True)['count'],
             'total_ads': query_db("SELECT COUNT(*) as count FROM personalized_ads", one=True)['count'],
             'active_ads': query_db("SELECT COUNT(*) as count FROM personalized_ads WHERE is_active = 1", one=True)['count'],
-            'premium_users': query_db("SELECT COUNT(*) as count FROM users WHERE is_premium = 1", one=True)['count'],
+            'premium_users': premium_users,
         }
         
         # Calculate total revenue
@@ -498,13 +520,21 @@ def users():
         total_users = query_db("SELECT COUNT(*) as count FROM users", one=True)['count']
     
     total_pages = (total_users + per_page - 1) // per_page
-    
-    return render_template('admin/users.html', 
-                         users=[dict(row) for row in users_list], 
-                         search=search,
-                         page=page,
-                         total_pages=total_pages,
-                         total_users=total_users)
+    users_data = []
+
+    for row in users_list:
+        user_dict = dict(row)
+        user_dict['effective_tier'] = get_effective_tier(user_dict)
+        users_data.append(user_dict)
+
+    return render_template(
+        'admin/users.html',
+        users=users_data,
+        search=search,
+        page=page,
+        total_pages=total_pages,
+        total_users=total_users
+    )
 
 @admin_bp.route('/users/<int:user_id>')
 @admin_required
@@ -526,7 +556,7 @@ def user_detail(user_id):
     """, [user_id])
     
     # Get ads based on membership tier
-    if user['membership_tier'] == 'elite_pro':
+    if get_effective_tier(user) == 'elite_pro':
         # Elite Pro: Only show ads created by the user
         ads = query_db("""
             SELECT * FROM personalized_ads 
@@ -613,7 +643,7 @@ def toggle_user_premium(user_id):
     if not user:
         return jsonify({"success": False, "message": "User not found"}), 404
     
-    new_status = 0 if user['is_premium'] else 1
+    new_status = 0 if get_effective_tier(user) != 'free' else 1
     expires_at = None
     new_tier = 'free'
     
@@ -940,15 +970,25 @@ def display_ad_to_users(ad_id):
     assigned_users = query_db("SELECT target_user_id FROM ad_display_assignments WHERE ad_id = ?", [ad_id])
     assigned_user_ids = [row['target_user_id'] for row in assigned_users]
 
-    # Process users into tiers for the template
+    # Get all users for the selection list
+    users_list = query_db("""
+        SELECT id, username, email, membership_tier, premium_expires_at
+        FROM users
+        ORDER BY username ASC
+    """)
+
+    # Get currently assigned users
+    assigned_users = query_db(
+        "SELECT target_user_id FROM ad_display_assignments WHERE ad_id = ?",
+        [ad_id]
+    )
+    assigned_user_ids = [row['target_user_id'] for row in assigned_users]
     free_users = []
     elite_users = []
-    
+
+    # Process users into tiers for the template
     for u in users_list:
-        user_dict = dict(u)
-        user_dict['is_assigned'] = user_dict['id'] in assigned_user_ids
-        
-        tier = (user_dict.get('membership_tier') or 'free').lower()
+        tier = get_effective_tier(user_dict)
         if tier == 'elite':
             elite_users.append(user_dict)
         else:
@@ -1244,7 +1284,7 @@ def activity():
 def export_users():
     """Export users data to CSV"""
     users_data = query_db("""
-        SELECT u.username, u.email, u.membership_tier, u.created_at,
+        SELECT u.username, u.email, u.membership_tier, u.premium_expires_at, u.created_at,
                (SELECT COUNT(*) FROM links l WHERE l.user_id = u.id) as link_count,
                (SELECT COUNT(*) FROM visits v JOIN links l ON v.link_id = l.id WHERE l.user_id = u.id) as total_clicks,
                (SELECT COALESCE(SUM(revenue), 0) FROM ad_impressions ai WHERE ai.user_id = u.id) as total_revenue
@@ -1265,7 +1305,7 @@ def export_users():
         writer.writerow([
             sanitize_csv_cell(user['username']),
             sanitize_csv_cell(user['email']),
-            sanitize_csv_cell(user['membership_tier'] or 'free'),
+            sanitize_csv_cell(get_effective_tier(user)),
             user['link_count'], 
             user['total_clicks'], 
             f"${user['total_revenue']:.2f}",

@@ -50,8 +50,8 @@
               <i class="bi bi-sliders me-1"></i>Behavior Rules
             </a>
           </li>
-          <li class="nav-item {% if g.user['membership_tier'] == 'elite_pro' %}dropdown{% endif %}">
-            {% if g.user['membership_tier'] == 'elite_pro' %}
+          <li class="nav-item {% if effective_tier == 'elite_pro' %}dropdown{% endif %}">
+            {% if effective_tier == 'elite_pro' %}
             <a class="nav-link dropdown-toggle" href="#" role="button" data-bs-toggle="dropdown">
               <i class="bi bi-shield-check me-1"></i>Security
             </a>
@@ -73,7 +73,7 @@
           <li class="nav-item">
             <a class="nav-link" href="{{ url_for('ads.create_ad') }}">
               <i class="bi bi-megaphone me-1"></i>Ads
-              {% if g.user['membership_tier'] != 'elite_pro' %}
+              {% if effective_tier != 'elite_pro' %}
               <i class="bi bi-lock-fill text-secondary ms-1 fs-6" title="Locked for your tier"></i>
               {% endif %}
             </a>
@@ -82,8 +82,8 @@
 
         <div class="d-flex align-items-center">
           <div class="d-flex align-items-center">
-            {% if g.user['is_premium'] %}
-            {% if g.user['membership_tier'] == 'elite_pro' %}
+            {% if effective_tier != 'free' %}
+            {% if effective_tier == 'elite_pro' %}
             <span class="badge bg-primary text-white me-3">
               <i class="bi bi-shield-fill-check me-1"></i>Elite Pro
             </span>
@@ -103,7 +103,7 @@
                 <i class="bi bi-person-circle me-2"></i>{{ g.user.username }}
               </button>
               <ul class="dropdown-menu dropdown-menu-end">
-                {% if not g.user.is_premium %}
+                {% if effective_tier == 'free' %}
                 <li><a class="dropdown-item text-warning" href="{{ url_for('user.upgrade') }}">
                     <i class="bi bi-star-fill me-2"></i>Upgrade to Elite
                   </a></li>
@@ -193,9 +193,8 @@
                 <label class="form-label fw-semibold">Behavior Rule</label>
                 <select class="form-select" name="behavior_rule" id="modalBehaviorRule" onchange="toggleModalFields()">
                   <option value="standard" selected>Standard Redirect</option>
-                  <option value="progression" {% if g.user and g.user['membership_tier']=='free' %}disabled{% endif %}>
-                    Progression Redirect {% if g.user and g.user['membership_tier'] == 'free' %}(Elite Feature 🔒){%
-                    endif %}
+                  <option value="progression" {% if g.user and effective_tier == 'free' %}disabled{% endif %}>
+                    Progression Redirect {% if g.user and effective_tier == 'free' %}(Elite Feature 🔒){% endif %}
                   </option>
                 </select>
               </div>

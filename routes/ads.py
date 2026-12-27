@@ -8,7 +8,7 @@ from werkzeug.utils import secure_filename
 from decorators import login_required
 from database import query_db, execute_db
 from config import MEMBERSHIP_TIERS
-from utils import is_valid_hex_color, is_valid_http_url
+from utils import is_valid_hex_color, is_valid_http_url, get_effective_tier
 
 ads_bp = Blueprint('ads', __name__)
 
@@ -22,7 +22,7 @@ def create_ad():
     
     # Check Membership
     user_dict = dict(g.user) if g.user else {}
-    user_tier = user_dict.get("membership_tier", "free")
+    user_tier = get_effective_tier(user_dict)
     if not user_tier: 
         user_tier = "free"
     
@@ -55,7 +55,7 @@ def submit_ad():
     
     # Check Membership
     user_dict = dict(g.user) if g.user else {}
-    user_tier = user_dict.get("membership_tier", "free")
+    user_tier = get_effective_tier(user_dict)
     if not user_tier: 
         user_tier = "free"
     

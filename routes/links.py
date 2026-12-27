@@ -25,11 +25,12 @@ from config import ADMIN_SESSION_KEY, DATABASE, MEMBERSHIP_TIERS, RETURNING_WIND
 
 ALLOWED_BEHAVIOR_RULES = frozenset({"standard", "progression", "password_protected"})
 from utils import (
-    generate_code, utcnow, get_link_password_hash, ensure_session, 
-    get_client_ip, hash_value, detect_region, detect_device, 
+    generate_code, utcnow, get_link_password_hash, ensure_session,
+    get_client_ip, hash_value, detect_region, detect_device,
     get_detailed_location, parse_browser, parse_os, get_isp_info,
     classify_behavior, detect_suspicious, decide_target, evaluate_state,
-    trust_score, attention_decay, country_to_continent, normalize_isp, sanitize_csv_cell, escape_like_pattern,
+    trust_score, attention_decay, country_to_continent, normalize_isp,
+    sanitize_csv_cell, escape_like_pattern, get_effective_tier,
     is_valid_http_url as _is_valid_http_url
 )
 
@@ -280,11 +281,8 @@ def create():
     data = {k: (request.form.get(k) or "").strip() for k in request.form.keys()}
     print(f"Form data: {data}")  # Debug
     
-    # Check Membership Limits
     user_dict = dict(g.user) if g.user else {}
-    user_tier = user_dict.get("membership_tier", "free")
-    if not user_tier: 
-        user_tier = "free"
+    user_tier = get_effective_tier(user_dict)
         
     tier_rules = MEMBERSHIP_TIERS.get(user_tier, MEMBERSHIP_TIERS["free"])
     
@@ -551,9 +549,13 @@ def verify_captcha(code):
 
 
 def _link_owner(link):
-    """Return the owner row (tier / premium flags) for a link."""
+    """Return the owner row with membership expiry information."""
     return query_db(
-        "SELECT membership_tier, is_premium FROM users WHERE id = ?",
+        """
+        SELECT membership_tier, premium_expires_at
+        FROM users
+        WHERE id = ?
+        """,
         [link["user_id"]], one=True,
     )
 
@@ -619,7 +621,7 @@ def _ddos_protection_response(link, code, link_owner):
     """
     from ddos_protection import DDoSProtection
 
-    tier_name = link_owner["membership_tier"] if link_owner and link_owner["membership_tier"] else "free"
+    tier_name = get_effective_tier(link_owner)
     tier_config = MEMBERSHIP_TIERS.get(tier_name, MEMBERSHIP_TIERS["free"])
     if not tier_config["ddos_protection"]:
         return None
@@ -880,22 +882,18 @@ def redirect_link(code):
             is_preview_mode=(request.args.get('preview') == '1')
         )
 
-    # Check if user wants to skip ads
-    skip_ads = request.args.get('direct', '').lower() == 'true'
-    
-    # Check if the link owner has ad-free experience
-    link_owner_tier = link_owner["membership_tier"] if link_owner and link_owner["membership_tier"] else "free"
-    link_owner_config = MEMBERSHIP_TIERS.get(link_owner_tier, MEMBERSHIP_TIERS["free"])
-    has_ad_free_experience = link_owner_config["ad_free"]
-    
-    # Also check legacy premium status for backward compatibility
-    is_premium_link = link_owner and link_owner["is_premium"]
-    
-    # Skip ads if: direct parameter, premium user, or Elite Pro user
-    if skip_ads or is_premium_link or has_ad_free_experience:
+    # Check the link owner's effective membership tier.
+    effective_tier = get_effective_tier(link_owner)
+
+    tier_config = MEMBERSHIP_TIERS.get(
+        effective_tier,
+        MEMBERSHIP_TIERS["free"]
+    )
+
+    if tier_config["ad_free"]:
         return redirect(target_url)
-    
-    # Redirect to ads page for Free and Elite users
+
+    # Free and Elite users must see advertisements.
     return redirect(url_for("links.show_ads", code=code, target=target_url))
 
 
@@ -1144,23 +1142,30 @@ def password_protected(code):
 
                 flash("Password verified successfully!", "success")
                 
-                # Check if user wants to skip ads or if link owner has ad-free experience
-                skip_ads = request.args.get('direct', '').lower() == 'true'
-                link_owner = query_db("SELECT membership_tier, is_premium FROM users WHERE id = ?", [link["user_id"]], one=True)
-                
-                # Check for Elite Pro ad-free experience
-                link_owner_tier = link_owner["membership_tier"] if link_owner and link_owner["membership_tier"] else "free"
-                link_owner_config = MEMBERSHIP_TIERS.get(link_owner_tier, MEMBERSHIP_TIERS["free"])
-                has_ad_free_experience = link_owner_config["ad_free"]
-                
-                # Also check legacy premium status for backward compatibility
-                is_premium_link = link_owner and link_owner["is_premium"]
-                
-                # Skip ads if: direct parameter, premium user, or Elite Pro user
-                if skip_ads or is_premium_link or has_ad_free_experience:
+                # Check the link owner's effective membership tier.
+                link_owner = query_db(
+                    """
+                    SELECT membership_tier, premium_expires_at
+                    FROM users
+                    WHERE id = ?
+                    """,
+                    [link["user_id"]],
+                    one=True
+                )
+
+                effective_tier = get_effective_tier(link_owner)
+
+                tier_config = MEMBERSHIP_TIERS.get(
+                    effective_tier,
+                    MEMBERSHIP_TIERS["free"]
+                )
+
+                if tier_config["ad_free"]:
                     return redirect(target_url)
-                else:
-                    return redirect(url_for("links.show_ads", code=code, target=target_url))
+
+                return redirect(
+                    url_for("links.show_ads", code=code, target=target_url)
+                )
             else:
                 record_auth_failure("link_password", code)
                 flash("Incorrect password. Please try again.", "danger")
@@ -1716,7 +1721,7 @@ def update_link():
 
         # Check Membership Limits for Behavior Rules
         user_dict = dict(g.user) if g.user else {}
-        user_tier = user_dict.get("membership_tier", "free")
+        user_tier = get_effective_tier(user_dict)
 
         if behavior_rule and behavior_rule not in ALLOWED_BEHAVIOR_RULES:
             return jsonify({"success": False, "message": "Invalid behavior rule"}), 400

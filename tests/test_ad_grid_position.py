@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from unittest.mock import patch
+from datetime import datetime, timedelta, timezone
 
 if not hasattr(hashlib, "scrypt"):
     hashlib.scrypt = lambda password, *, salt, n, r, p, maxmem=0, dklen=64: hashlib.pbkdf2_hmac(
@@ -41,9 +42,23 @@ class AdGridPositionValidationTests(unittest.TestCase):
         self.client = self.flask_app.test_client()
 
         conn = sqlite3.connect(self.db_path)
+        elite_pro_expiry = (
+            datetime.now(timezone.utc) + timedelta(days=30)
+        ).isoformat()
+
         conn.execute(
-            "INSERT INTO users (username, email, password_hash, membership_tier) VALUES (?, ?, ?, ?)",
-            ("alice", "alice@example.com", "hash", "elite_pro"),
+            """
+            INSERT INTO users
+            (username, email, password_hash, membership_tier, premium_expires_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                "alice",
+                "alice@example.com",
+                "hash",
+                "elite_pro",
+                elite_pro_expiry,
+            ),
         )
         self.user_id = conn.execute("SELECT id FROM users WHERE username = 'alice'").fetchone()[0]
         conn.commit()

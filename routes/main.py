@@ -16,7 +16,7 @@ from decorators import login_required
 from database import query_db, get_user_preferences
 from config import MEMBERSHIP_TIERS, USER_SESSION_KEY
 from chatbot import get_chat_response
-from utils import escape_like_pattern
+from utils import escape_like_pattern, get_effective_tier
 
 main_bp = Blueprint('main', __name__)
 
@@ -156,7 +156,7 @@ def index():
 
     # Get Tier Info
     user_dict = dict(g.user) if g.user else {}
-    user_tier = user_dict.get("membership_tier", "free")
+    user_tier = get_effective_tier(user_dict)
     tier_info = MEMBERSHIP_TIERS.get(user_tier, MEMBERSHIP_TIERS["free"])
 
     # Quotas and the chart always cover the whole account.

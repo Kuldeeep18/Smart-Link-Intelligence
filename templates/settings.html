@@ -10,7 +10,7 @@
       <p class="text-muted mb-0">Manage your account preferences and application settings</p>
     </div>
     <div class="text-end">
-      {% if g.user.is_premium %}
+      {% if effective_tier != 'free' %}
       <span class="badge bg-warning text-dark">
         <i class="bi bi-crown-fill me-1"></i>LinkPro Elite
       </span>
@@ -257,7 +257,7 @@
               <div class="col-12">
                 <div class="bg-warning bg-opacity-10 rounded p-3">
                   <div class="h4 fw-bold text-warning mb-1">
-                    {% if g.user.is_premium %}
+                    {% if effective_tier != 'free' %}
                     Elite Member
                     {% else %}
                     Free Account
@@ -279,7 +279,7 @@
           </div>
           <div class="card-body p-3">
             <div class="d-grid gap-2">
-              {% if not g.user.is_premium %}
+              {% if effective_tier != 'free' %}
               <a href="{{ url_for('user.upgrade') }}" class="btn btn-warning">
                 <i class="bi bi-star-fill me-2"></i>Upgrade to Elite
               </a>
@@ -306,14 +306,14 @@
               <div class="d-flex justify-content-between mb-2">
                 <span>Account Type:</span>
                 <span>
-                  {% if g.user.is_premium %}
+                  {% if effective_tier != 'free' %}
                   <span class="badge bg-warning text-dark">Elite</span>
                   {% else %}
                   <span class="badge bg-secondary">Free</span>
                   {% endif %}
                 </span>
               </div>
-              {% if g.user.is_premium and g.user.premium_expires_at %}
+              {% if effective_tier != 'free' and g.user.premium_expires_at %}
               <div class="d-flex justify-content-between">
                 <span>Elite Expires:</span>
                 <span>{{ g.user.premium_expires_at[:10] }}</span>

@@ -47,8 +47,20 @@ class DDoSSecurityAndCaptchaTests(unittest.TestCase):
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO users (username, email, password_hash, membership_tier) VALUES (?, ?, ?, ?)",
-            ("elitepro", "elitepro@example.com", "hash", "elite_pro"),
+            """
+            INSERT INTO users (
+                username, email, password_hash,
+                membership_tier, premium_expires_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                "elitepro",
+                "elitepro@example.com",
+                "hash",
+                "elite_pro",
+                (datetime.now().astimezone() + timedelta(days=30)).isoformat(),
+            ),
         )
         self.user_id = cur.lastrowid
 

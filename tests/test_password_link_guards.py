@@ -47,10 +47,24 @@ class PasswordLinkGuardTests(unittest.TestCase):
 
         conn = sqlite3.connect(self.db_path)
         conn.execute(
-            "INSERT INTO users (username, email, password_hash, membership_tier) VALUES (?, ?, ?, ?)",
-            ("pro", "pro@example.com", "hash", "elite_pro"),
+            """
+            INSERT INTO users (
+                username, email, password_hash,
+                membership_tier, premium_expires_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                "pro",
+                "pro@example.com",
+                "hash",
+                "elite_pro",
+                (utcnow() + timedelta(days=30)).isoformat(),
+            ),
         )
-        self.user_id = conn.execute("SELECT id FROM users WHERE username = 'pro'").fetchone()[0]
+        self.user_id = conn.execute(
+            "SELECT id FROM users WHERE username = 'pro'"
+        ).fetchone()[0]
         self.pw_hash = generate_password_hash(PASSWORD)
         conn.commit()
         conn.close()

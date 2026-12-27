@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -42,28 +43,69 @@ class TestPerIpRateLimiting(unittest.TestCase):
         conn = sqlite3.connect(self.test_db)
         conn.row_factory = sqlite3.Row
         cur = conn.cursor()
+
+        elite_pro_expiry = (
+            datetime.now(timezone.utc) + timedelta(days=30)
+        ).isoformat()
+
+        # Create an active Elite Pro user
         cur.execute(
-            "INSERT INTO users (username, email, password_hash, membership_tier) VALUES (?, ?, ?, ?)",
-            ("elitepro", "elitepro@example.com", "hash", "elite_pro"),
+            """
+            INSERT INTO users
+            (username, email, password_hash, membership_tier, premium_expires_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                "elitepro",
+                "elitepro@example.com",
+                "hash",
+                "elite_pro",
+                elite_pro_expiry,
+            ),
         )
         elite_pro_user_id = cur.lastrowid
+
+        # Create a Free user
         cur.execute(
-            "INSERT INTO users (username, email, password_hash, membership_tier) VALUES (?, ?, ?, ?)",
+            """
+            INSERT INTO users
+            (username, email, password_hash, membership_tier)
+            VALUES (?, ?, ?, ?)
+            """,
             ("freeuser", "free@example.com", "hash", "free"),
         )
         free_user_id = cur.lastrowid
 
+        # Create Elite Pro user's link
         cur.execute(
-            "INSERT INTO links (user_id, code, primary_url, created_at) VALUES (?, ?, ?, ?)",
-            (elite_pro_user_id, "pro123", "https://example.com/pro", "2026-01-01T00:00:00"),
+            """
+            INSERT INTO links (user_id, code, primary_url, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                elite_pro_user_id,
+                "pro123",
+                "https://example.com/pro",
+                "2026-01-01T00:00:00",
+            ),
         )
         self.pro_link_id = cur.lastrowid
 
+        # Create Free user's link
         cur.execute(
-            "INSERT INTO links (user_id, code, primary_url, created_at) VALUES (?, ?, ?, ?)",
-            (free_user_id, "free123", "https://example.com/free", "2026-01-01T00:00:00"),
+            """
+            INSERT INTO links (user_id, code, primary_url, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                free_user_id,
+                "free123",
+                "https://example.com/free",
+                "2026-01-01T00:00:00",
+            ),
         )
         self.free_link_id = cur.lastrowid
+
         conn.commit()
         conn.close()
 

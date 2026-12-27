@@ -11,7 +11,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from decorators import login_required
 from database import query_db, execute_db,get_db, get_user_preferences, save_user_preferences
 from config import MEMBERSHIP_TIERS
-from utils import validate_password_strength
+from utils import validate_password_strength, get_effective_tier
 
 user_bp = Blueprint('user', __name__)
 
@@ -228,7 +228,7 @@ def notifications():
     from admin_panel import track_user_activity
     
     user_dict = dict(g.user) if g.user else {}
-    user_tier = user_dict.get("membership_tier", "free")
+    user_tier = get_effective_tier(user_dict)
     if not user_tier: 
         user_tier = "free"
     
@@ -257,7 +257,7 @@ def delete_notification(notification_id):
     
     # Ensure the notification exists and is meant for this user (security check)
     user_dict = dict(g.user) if g.user else {}
-    user_tier = user_dict.get("membership_tier", "free")
+    user_tier = get_effective_tier(user_dict)
     if not user_tier: 
         user_tier = "free"
 

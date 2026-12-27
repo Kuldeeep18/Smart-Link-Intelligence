@@ -17,7 +17,7 @@
     </div>
     <div class="col-md-4 text-end">
         <div class="btn-group">
-            <a href="{{ url_for('admin.export_users') }}" class="btn btn-outline-success">
+            <a href="{{{ user.effective_tier }}}" class="btn btn-outline-success">
                 <i class="fas fa-download"></i> Export CSV
             </a>
         </div>
