@@ -33,34 +33,41 @@
               <div class="text-muted small">Distribution of your smart links by current status</div>
             </div>
           </div>
-          <div class="row g-3">
+          <div class="row row-cols-2 row-cols-sm-3 row-cols-xl-5 g-3">
             {% set active_count = status_counts.get('Active', 0) %}
-            {% set inactive_count = status_counts.get('Inactive', 0) %}
-            {% set decaying_count = status_counts.get('Decaying', 0) %}
             {% set high_interest_count = status_counts.get('High Interest', 0) %}
+            {% set decaying_count = status_counts.get('Decaying', 0) %}
+            {% set inactive_count = status_counts.get('Inactive', 0) %}
+            {% set paused_count = status_counts.get('Paused', 0) %}
 
-            <div class="col-6 col-md-3">
-              <div class="text-center p-3 bg-success bg-opacity-10 rounded">
+            <div class="col">
+              <div class="text-center p-3 bg-success bg-opacity-10 rounded h-100">
                 <div class="h4 fw-bold text-success mb-1">{{ active_count }}</div>
                 <div class="small text-success">Active</div>
               </div>
             </div>
-            <div class="col-6 col-md-3">
-              <div class="text-center p-3 bg-primary bg-opacity-10 rounded">
+            <div class="col">
+              <div class="text-center p-3 bg-primary bg-opacity-10 rounded h-100">
                 <div class="h4 fw-bold text-primary mb-1">{{ high_interest_count }}</div>
                 <div class="small text-primary">High Interest</div>
               </div>
             </div>
-            <div class="col-6 col-md-3">
-              <div class="text-center p-3 bg-warning bg-opacity-10 rounded">
+            <div class="col">
+              <div class="text-center p-3 bg-warning bg-opacity-10 rounded h-100">
                 <div class="h4 fw-bold text-warning mb-1">{{ decaying_count }}</div>
                 <div class="small text-warning">Decaying</div>
               </div>
             </div>
-            <div class="col-6 col-md-3">
-              <div class="text-center p-3 bg-danger bg-opacity-10 rounded">
+            <div class="col">
+              <div class="text-center p-3 bg-danger bg-opacity-10 rounded h-100">
                 <div class="h4 fw-bold text-danger mb-1">{{ inactive_count }}</div>
                 <div class="small text-danger">Inactive</div>
+              </div>
+            </div>
+            <div class="col">
+              <div class="text-center p-3 bg-secondary bg-opacity-10 rounded h-100">
+                <div class="h4 fw-bold text-secondary mb-1">{{ paused_count }}</div>
+                <div class="small text-secondary">Paused</div>
               </div>
             </div>
           </div>

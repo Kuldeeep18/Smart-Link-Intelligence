@@ -130,8 +130,14 @@
                                     <span class="badge bg-info">{{ link.behavior_rule }}</span>
                                 </td>
                                 <td>
-                                    <span
-                                        class="badge bg-{{ 'success' if link.state == 'Active' else 'warning' if link.state == 'Decaying' else 'danger' }}">
+                                    {% set state_badge = {
+                                        'Active': 'bg-success',
+                                        'High Interest': 'bg-primary',
+                                        'Decaying': 'bg-warning',
+                                        'Paused': 'bg-secondary',
+                                        'Inactive': 'bg-danger',
+                                    }.get(link.state, 'bg-secondary') %}
+                                    <span class="badge {{ state_badge }}">
                                         {{ link.state }}
                                     </span>
                                 </td>

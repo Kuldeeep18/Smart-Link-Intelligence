@@ -165,7 +165,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 'Active': 'rgba(34, 197, 94, 0.8)',
                 'High Interest': 'rgba(59, 130, 246, 0.8)',
                 'Decaying': 'rgba(251, 191, 36, 0.8)',
-                'Inactive': 'rgba(239, 68, 68, 0.8)'
+                'Inactive': 'rgba(239, 68, 68, 0.8)',
+                'Paused': 'rgba(71, 85, 105, 0.8)'
             };
 
             const backgroundColors = labels.map(label => colors[label] || 'rgba(107, 114, 128, 0.8)');
