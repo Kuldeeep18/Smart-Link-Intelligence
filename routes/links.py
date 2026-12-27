@@ -26,7 +26,8 @@ from utils import (
     get_client_ip, hash_value, detect_region, detect_device, 
     get_detailed_location, parse_browser, parse_os, get_isp_info,
     classify_behavior, detect_suspicious, decide_target, evaluate_state,
-    trust_score, attention_decay, country_to_continent, normalize_isp, sanitize_csv_cell, escape_like_pattern
+    trust_score, attention_decay, country_to_continent, normalize_isp, sanitize_csv_cell, escape_like_pattern,
+    is_valid_http_url as _is_valid_http_url
 )
 
 links_bp = Blueprint('links', __name__)
@@ -888,19 +889,6 @@ def redirect_link(code):
     return redirect(url_for("links.show_ads", code=code, target=target_url))
 
 
-def _is_valid_http_url(url) -> bool:
-    """Return True if url is a well-formed http:// or https:// URL with a network location."""
-    if not isinstance(url, str) or not url or url.strip() != url:
-        return False
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in url):
-        return False
-    try:
-        parsed = urlparse(url)
-    except ValueError:
-        return False
-    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
-
-
 def _get_allowed_link_targets(link) -> set:
     """Return valid http(s) destination URLs configured on a link."""
     allowed = set()
@@ -1033,9 +1021,26 @@ def password_protected(code):
             return ddos_response
 
         if request.method == "POST":
+            from rate_limiter import (
+                clear_auth_account,
+                enforce_auth_rate_limit,
+                record_auth_failure,
+            )
+
+            limited = enforce_auth_rate_limit(
+                "link_password",
+                identifier=code,
+                template="password_protected.html",
+                template_context={"link": link, "code": code},
+                record_account=False,
+            )
+            if limited is not None:
+                return limited
+
             password = request.form.get("password", "").strip()
             
             if password and password_hash and check_password_hash(password_hash, password):
+                clear_auth_account("link_password", code)
                 # Get the target URL based on behavior rules
                 sess_id = ensure_session()
                 user_agent = request.headers.get("User-Agent", "unknown")[:255]
@@ -1147,6 +1152,7 @@ def password_protected(code):
                 else:
                     return redirect(url_for("links.show_ads", code=code, target=target_url))
             else:
+                record_auth_failure("link_password", code)
                 flash("Incorrect password. Please try again.", "danger")
         
         return render_template("password_protected.html", link=link, code=code)
@@ -2261,7 +2267,7 @@ def analytics_overview():
         """SELECT id, code, primary_url, returning_url, cta_url,
                   behavior_rule, state, created_at, preview_title,
                   preview_description, preview_image, behavior_rule_id,
-                  expires_at, auto_disabled,
+                  expires_at, auto_disabled, max_clicks,
                   COALESCE(manually_paused, 0) AS manually_paused
            FROM links WHERE """
         + where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",

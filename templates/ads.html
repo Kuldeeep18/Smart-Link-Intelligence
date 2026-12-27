@@ -26,8 +26,8 @@
                 <div class="large-ad">
                     {% if ads_by_position[1].ad_type == 'image' and ads_by_position[1].image_filename %}
                     <!-- Image Ad -->
-                    <div class="image-ad-container" onclick="window.open('{{ ads_by_position[1].cta_url }}', '_blank')"
-                        style="cursor: pointer;">
+                    <div class="image-ad-container js-ad-cta-card" data-cta-url="{{ ads_by_position[1].cta_url }}"
+                        role="button" tabindex="0" style="cursor: pointer;">
                         <img src="{{ url_for('ads.uploaded_file', filename=ads_by_position[1].image_filename) }}"
                             alt="{{ ads_by_position[1].title }}" class="ad-image large-ad-image">
                         <div class="image-ad-overlay">
@@ -128,9 +128,9 @@
                         {% if ads_by_position[2] %}
                         {% if ads_by_position[2].ad_type == 'image' and ads_by_position[2].image_filename %}
                         <!-- Image Ad -->
-                        <div class="image-ad-container small-image-ad"
-                            onclick="window.open('{{ ads_by_position[2].cta_url }}', '_blank')"
-                            style="cursor: pointer;">
+                        <div class="image-ad-container small-image-ad js-ad-cta-card"
+                            data-cta-url="{{ ads_by_position[2].cta_url }}"
+                            role="button" tabindex="0" style="cursor: pointer;">
                             <img src="{{ url_for('ads.uploaded_file', filename=ads_by_position[2].image_filename) }}"
                                 alt="{{ ads_by_position[2].title }}" class="ad-image small-ad-image">
                             <div class="image-ad-overlay">
@@ -177,9 +177,9 @@
                         {% if ads_by_position[3] %}
                         {% if ads_by_position[3].ad_type == 'image' and ads_by_position[3].image_filename %}
                         <!-- Image Ad -->
-                        <div class="image-ad-container small-image-ad"
-                            onclick="window.open('{{ ads_by_position[3].cta_url }}', '_blank')"
-                            style="cursor: pointer;">
+                        <div class="image-ad-container small-image-ad js-ad-cta-card"
+                            data-cta-url="{{ ads_by_position[3].cta_url }}"
+                            role="button" tabindex="0" style="cursor: pointer;">
                             <img src="{{ url_for('ads.uploaded_file', filename=ads_by_position[3].image_filename) }}"
                                 alt="{{ ads_by_position[3].title }}" class="ad-image small-ad-image">
                             <div class="image-ad-overlay">
@@ -308,13 +308,37 @@
             }
         }
 
+        function openSafeExternalUrl(rawUrl) {
+            if (!rawUrl) return;
+            try {
+                const parsed = new URL(rawUrl, window.location.href);
+                if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+                    window.open(parsed.href, '_blank', 'noopener,noreferrer');
+                }
+            } catch (_err) {
+                // Ignore malformed CTA URLs
+            }
+        }
+
         function redirectToAdvertiserSite() {
             // Redirect to your main website for advertising inquiries
-            window.open('https://smartlinkintelligence.pythonanywhere.com/', '_blank');
+            window.open('https://smartlinkintelligence.pythonanywhere.com/', '_blank', 'noopener,noreferrer');
         }
 
         // Add some interactive effects
         document.addEventListener('DOMContentLoaded', function () {
+            document.querySelectorAll('.js-ad-cta-card').forEach(card => {
+                card.addEventListener('click', function () {
+                    openSafeExternalUrl(this.dataset.ctaUrl);
+                });
+                card.addEventListener('keydown', function (event) {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        openSafeExternalUrl(this.dataset.ctaUrl);
+                    }
+                });
+            });
+
             // Add hover effects to feature icons
             const featureIcons = document.querySelectorAll('.pulse');
             featureIcons.forEach(icon => {

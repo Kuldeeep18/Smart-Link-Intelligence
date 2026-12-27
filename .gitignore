@@ -6,7 +6,13 @@ __pycache__/
 .env
 
 # Database
- *.db
+*.db
+*.db-wal
+*.db-shm
+
+# Ignore uploaded files but keep the directory placeholder
+static/uploads/*
+!static/uploads/.gitkeep
 
 # Editor
 .vscode/

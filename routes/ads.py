@@ -8,6 +8,7 @@ from werkzeug.utils import secure_filename
 from decorators import login_required
 from database import query_db, execute_db
 from config import MEMBERSHIP_TIERS
+from utils import is_valid_hex_color, is_valid_http_url
 
 ads_bp = Blueprint('ads', __name__)
 
@@ -80,7 +81,7 @@ def submit_ad():
         return redirect(url_for("ads.create_ad"))
     
     # Validate URL
-    if not cta_url.startswith(('http://', 'https://')):
+    if not is_valid_http_url(cta_url):
         flash("Please enter a valid URL starting with http:// or https://", "danger")
         return redirect(url_for("ads.create_ad"))
     
@@ -114,6 +115,9 @@ def submit_ad():
         # Handle custom ad
         background_color = data.get("background_color", "#667eea")
         text_color = data.get("text_color", "#ffffff")
+        if not is_valid_hex_color(background_color) or not is_valid_hex_color(text_color):
+            flash("Background and text colors must be valid 6-digit hex codes (e.g., #667eea).", "danger")
+            return redirect(url_for("ads.create_ad"))
         icon = data.get("icon", "🚀")
     
     execute_db(
