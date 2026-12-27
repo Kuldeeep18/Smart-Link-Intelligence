@@ -988,6 +988,7 @@ def display_ad_to_users(ad_id):
 
     # Process users into tiers for the template
     for u in users_list:
+        user_dict = dict(u)
         tier = get_effective_tier(user_dict)
         if tier == 'elite':
             elite_users.append(user_dict)

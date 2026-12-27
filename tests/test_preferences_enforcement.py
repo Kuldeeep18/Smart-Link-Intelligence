@@ -61,9 +61,21 @@ class PreferencesEnforcementTests(unittest.TestCase):
 
     def _set_tier(self, tier):
         conn = self._conn()
+
+        expires_at = None
+        if tier in ("elite", "elite_pro"):
+            from datetime import datetime, timedelta, timezone
+            expires_at = (
+                datetime.now(timezone.utc) + timedelta(days=30)
+            ).isoformat()
+
         conn.execute(
-            "UPDATE users SET membership_tier = ? WHERE id = ?",
-            (tier, self.user_id),
+            """
+            UPDATE users
+            SET membership_tier = ?, premium_expires_at = ?
+            WHERE id = ?
+            """,
+            (tier, expires_at, self.user_id),
         )
         conn.commit()
         conn.close()

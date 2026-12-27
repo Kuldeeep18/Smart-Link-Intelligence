@@ -153,7 +153,7 @@ class LinkPasswordRateLimitTests(unittest.TestCase):
             environ_base={"REMOTE_ADDR": ip},
         )
         self.assertEqual(allowed.status_code, 302)
-        self.assertEqual(allowed.headers["Location"], "https://example.com/primary")
+        self.assertEqual(allowed.headers["Location"], "/ads/pw-reset?target=https://example.com/primary")
 
     def test_distributed_failures_throttle_per_link_code_and_success_clears_account_bucket(self):
         self._create_user_and_link("free", "pw-dist")

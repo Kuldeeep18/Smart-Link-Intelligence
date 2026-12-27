@@ -13,6 +13,7 @@ import app as app_module
 import config
 import database
 import ddos_protection
+from datetime import datetime, timedelta, timezone
 
 PASSWORD = "Str0ng!pass"
 PROFILE = {
@@ -64,7 +65,19 @@ class SecurityProfilesSchemaTests(unittest.TestCase):
         self.assertIsNone(link["security_profile_id"])
 
         # The context processor queries security_profiles on every elite_pro page.
-        db.execute("UPDATE users SET membership_tier = 'elite_pro' WHERE username = 'alice'")
+        expires_at = (
+            datetime.now(timezone.utc) + timedelta(days=30)
+        ).isoformat()
+
+        db.execute(
+            """
+            UPDATE users
+            SET membership_tier = 'elite_pro',
+                premium_expires_at = ?
+            WHERE username = 'alice'
+            """,
+            (expires_at,),
+        )
         db.commit()
         self.assertEqual(client.get("/dashboard").status_code, 200)
 

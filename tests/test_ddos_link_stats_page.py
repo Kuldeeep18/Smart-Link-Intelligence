@@ -14,6 +14,7 @@ import config
 import database
 import ddos_protection
 from utils import hash_value
+from datetime import datetime, timedelta, timezone
 
 RAW_IP = "203.0.113.77"
 
@@ -31,9 +32,28 @@ class DDoSLinkStatsPageTests(unittest.TestCase):
 
         conn = sqlite3.connect(self.test_db)
         cur = conn.cursor()
+        elite_pro_expiry = (
+            datetime.now(timezone.utc) + timedelta(days=30)
+        ).isoformat()
+
         cur.execute(
-            "INSERT INTO users (username, email, password_hash, membership_tier) VALUES (?, ?, ?, ?)",
-            ("elitepro", "elitepro@example.com", "hash", "elite_pro"),
+            """
+            INSERT INTO users (
+                username,
+                email,
+                password_hash,
+                membership_tier,
+                premium_expires_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                "elitepro",
+                "elitepro@example.com",
+                "hash",
+                "elite_pro",
+                elite_pro_expiry,
+            ),
         )
         self.user_id = cur.lastrowid
         # A link that is still protected, and one that is not.
@@ -72,6 +92,8 @@ class DDoSLinkStatsPageTests(unittest.TestCase):
 
     def _stats_page(self, link_id):
         response = self.client.get(f"/ddos-protection/stats/{link_id}")
+        print("STATS PAGE STATUS:", response.status_code)
+        print("REDIRECT LOCATION:", response.headers.get("Location"))
         self.assertEqual(response.status_code, 200)
         return response.get_data(as_text=True)
 
