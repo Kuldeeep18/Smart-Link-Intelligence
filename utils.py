@@ -1505,3 +1505,51 @@ def get_effective_tier(user_row):
         return "free"
 
     return tier
+
+
+_HTTP_PROBLEM_TITLES = {
+    400: "Bad Request",
+    401: "Unauthorized",
+    403: "Forbidden",
+    404: "Not Found",
+    409: "Conflict",
+    429: "Too Many Requests",
+    500: "Internal Server Error",
+    503: "Service Unavailable",
+}
+
+
+def problem_response(
+    status: int,
+    detail: str,
+    *,
+    title: str | None = None,
+    error_type: str | None = None,
+    instance: str | None = None,
+    headers: dict | None = None,
+    **extra,
+):
+    """Build an RFC 7807 Problem Details JSON response."""
+    from flask import has_request_context, jsonify
+
+    resolved_title = title or _HTTP_PROBLEM_TITLES.get(status, "Error")
+    resolved_type = error_type or f"https://httpstatuses.io/{status}"
+    payload = {
+        "type": resolved_type,
+        "title": resolved_title,
+        "status": status,
+        "detail": detail,
+        **extra,
+    }
+    if instance is not None:
+        payload["instance"] = instance
+    elif has_request_context():
+        payload["instance"] = request.path
+
+    response = jsonify(payload)
+    response.status_code = status
+    response.mimetype = "application/problem+json"
+    if headers:
+        for key, value in headers.items():
+            response.headers[key] = value
+    return response

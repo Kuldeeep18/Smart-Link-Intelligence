@@ -119,7 +119,8 @@ class ApiV1Tests(unittest.TestCase):
             headers={"Authorization": f"Bearer {raw_token}"},
         )
         self.assertEqual(api_resp.status_code, 401)
-        self.assertIn("revoked", api_resp.get_json()["error"].lower())
+        self.assertEqual(api_resp.mimetype, "application/problem+json")
+        self.assertIn("revoked", api_resp.get_json()["detail"].lower())
 
     def test_bearer_auth_and_csrf_isolation(self):
         # Missing/invalid Bearer token -> 401
@@ -252,7 +253,8 @@ class ApiV1Tests(unittest.TestCase):
             headers=headers,
         )
         self.assertEqual(over_limit.status_code, 403)
-        self.assertIn("limit", over_limit.get_json()["error"].lower())
+        self.assertEqual(over_limit.mimetype, "application/problem+json")
+        self.assertIn("limit", over_limit.get_json()["detail"].lower())
 
         # Account deletion removes api_keys rows
         del_acct = self.client.post(
@@ -273,15 +275,21 @@ class ApiV1Tests(unittest.TestCase):
         token, _ = self._create_key_via_settings(self.client, self.alice_id, "Key 1")
         headers = {"Authorization": f"Bearer {token}"}
 
-        # 1. Pagination overflow returns 400 JSON instead of 500
+        # 1. Pagination overflow returns 400 RFC 7807 JSON instead of 500
         overflow = self.client.get("/api/v1/links?page=1000000000000000000", headers=headers)
         self.assertEqual(overflow.status_code, 400)
-        self.assertIn("pagination", overflow.get_json()["error"].lower())
+        self.assertEqual(overflow.mimetype, "application/problem+json")
+        self.assertIn("pagination", overflow.get_json()["detail"].lower())
 
-        # 2. Unknown /api/v1/ route returns JSON 404
+        # 2. Unknown /api/v1/ route returns RFC 7807 JSON 404
         not_found = self.client.get("/api/v1/unknown-endpoint", headers=headers)
         self.assertEqual(not_found.status_code, 404)
-        self.assertIn("error", not_found.get_json())
+        self.assertEqual(not_found.mimetype, "application/problem+json")
+        nf_body = not_found.get_json()
+        self.assertEqual(nf_body["status"], 404)
+        self.assertEqual(nf_body["title"], "Not Found")
+        self.assertIn("detail", nf_body)
+        self.assertIn("type", nf_body)
 
         # 3. Stateless /api/v1/ request does not emit Set-Cookie
         anon_client = self.flask_app.test_client()
@@ -338,7 +346,8 @@ class ApiV1Tests(unittest.TestCase):
         conn.close()
         maint_resp = anon_client.get("/api/v1/links", headers=headers)
         self.assertEqual(maint_resp.status_code, 503)
-        self.assertIn("maintenance", maint_resp.get_json()["error"].lower())
+        self.assertEqual(maint_resp.mimetype, "application/problem+json")
+        self.assertIn("maintenance", maint_resp.get_json()["detail"].lower())
 
         conn = sqlite3.connect(self.db_path)
         conn.execute("UPDATE system_settings SET setting_value = '0' WHERE setting_key = 'maintenance_mode'")
@@ -889,3 +898,45 @@ class ApiV1Tests(unittest.TestCase):
         doc_html = doc_resp.data.decode("utf-8")
         self.assertIn('id="api-v1"', doc_html)
         self.assertIn("/api/v1/openapi.json", doc_html)
+
+    def test_rfc7807_problem_details_for_all_api_error_handlers(self):
+        from flask import abort
+
+        self.flask_app.config["PROPAGATE_EXCEPTIONS"] = False
+        expected_titles = {
+            400: "Bad Request",
+            401: "Unauthorized",
+            403: "Forbidden",
+            404: "Not Found",
+            429: "Too Many Requests",
+            500: "Internal Server Error",
+        }
+
+        @self.flask_app.route("/api/v1/_test_abort/<int:status_code>")
+        def _abort_route(status_code):
+            abort(status_code)
+
+        @self.flask_app.route("/api/v1/_test_crash")
+        def _crash_route():
+            raise RuntimeError("boom")
+
+        for status_code, title in expected_titles.items():
+            path = (
+                "/api/v1/_test_crash"
+                if status_code == 500
+                else (
+                    "/api/v1/does-not-exist"
+                    if status_code == 404
+                    else f"/api/v1/_test_abort/{status_code}"
+                )
+            )
+            resp = self.client.get(path)
+            self.assertEqual(resp.status_code, status_code)
+            self.assertEqual(resp.mimetype, "application/problem+json")
+            body = resp.get_json()
+            self.assertEqual(body["status"], status_code)
+            self.assertEqual(body["title"], title)
+            self.assertIsInstance(body["type"], str)
+            self.assertTrue(body["type"])
+            self.assertIsInstance(body["detail"], str)
+            self.assertTrue(body["detail"])

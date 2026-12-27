@@ -35,6 +35,7 @@ from utils import (
     get_effective_tier,
     get_request_app_hosts,
     is_valid_http_url,
+    problem_response,
     utcnow,
     validate_destination_url,
 )
@@ -122,39 +123,25 @@ def _validate_expiry_for_tier(raw_expires_at, tier_rules, reference_time):
     """Validate optional expires_at and enforce tier validity caps."""
     expires_at, error = _parse_expires_at(raw_expires_at)
     if error:
-        return None, (jsonify({"error": error}), 400)
+        return None, problem_response(400, error)
 
     validity_days = tier_rules["validity_days"]
     if validity_days:
         if expires_at is None:
             return (
                 None,
-                (
-                    jsonify(
-                        {
-                            "error": (
-                                f"{tier_rules['name']} links must expire within "
-                                f"{validity_days} days"
-                            )
-                        }
-                    ),
+                problem_response(
                     403,
+                    f"{tier_rules['name']} links must expire within {validity_days} days",
                 ),
             )
         max_expiry = reference_time + timedelta(days=validity_days)
         if datetime.fromisoformat(expires_at) > max_expiry:
             return (
                 None,
-                (
-                    jsonify(
-                        {
-                            "error": (
-                                f"{tier_rules['name']} links can expire at most "
-                                f"{validity_days} days from creation"
-                            )
-                        }
-                    ),
+                problem_response(
                     403,
+                    f"{tier_rules['name']} links can expire at most {validity_days} days from creation",
                 ),
             )
     return expires_at, None
@@ -163,7 +150,7 @@ def _validate_expiry_for_tier(raw_expires_at, tier_rules, reference_time):
 def _validate_behavior_rule_id(raw_id, user_id):
     rule_id, error = _parse_optional_id(raw_id, "behavior rule")
     if error:
-        return None, (jsonify({"error": error}), 400)
+        return None, problem_response(400, error)
     if rule_id is not None:
         owned = query_db(
             "SELECT id FROM behavior_rules WHERE id = ? AND user_id = ?",
@@ -171,27 +158,24 @@ def _validate_behavior_rule_id(raw_id, user_id):
             one=True,
         )
         if not owned:
-            return None, (jsonify({"error": "Behavior rule not found"}), 400)
+            return None, problem_response(400, "Behavior rule not found")
     return rule_id, None
 
 
 def _validate_security_profile_id(raw_id, user_id, user_tier):
     profile_id, error = _parse_optional_id(raw_id, "security profile")
     if error:
-        return None, (jsonify({"error": error}), 400)
+        return None, problem_response(400, error)
     if profile_id is not None:
         if user_tier != "elite_pro":
-            return None, (
-                jsonify({"error": "Security profiles are an Elite Pro feature."}),
-                403,
-            )
+            return None, problem_response(403, "Security profiles are an Elite Pro feature.")
         owned = query_db(
             "SELECT id FROM security_profiles WHERE id = ? AND user_id = ?",
             [profile_id, user_id],
             one=True,
         )
         if not owned:
-            return None, (jsonify({"error": "Security profile not found"}), 400)
+            return None, problem_response(400, "Security profile not found")
     return profile_id, None
 
 
@@ -235,10 +219,10 @@ def api_key_required(fn):
     def wrapper(*args, **kwargs):
         auth_header = request.headers.get("Authorization", "")
         if not auth_header.startswith("Bearer "):
-            return jsonify({"error": "Missing or invalid Authorization header"}), 401
+            return problem_response(401, "Missing or invalid Authorization header")
         raw_token = auth_header[7:].strip()
         if not raw_token:
-            return jsonify({"error": "Missing or invalid Authorization header"}), 401
+            return problem_response(401, "Missing or invalid Authorization header")
 
         candidate_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
         key_row = query_db(
@@ -250,9 +234,9 @@ def api_key_required(fn):
             one=True,
         )
         if not key_row or not hmac.compare_digest(key_row["key_hash"], candidate_hash):
-            return jsonify({"error": "Invalid API key"}), 401
+            return problem_response(401, "Invalid API key")
         if key_row["revoked_at"] is not None:
-            return jsonify({"error": "API key has been revoked"}), 401
+            return problem_response(401, "API key has been revoked")
 
         rate_limit_headers = {}
         limiter = current_app.extensions.get("api_limiter")
@@ -264,22 +248,12 @@ def api_key_required(fn):
             }
             if not allowed:
                 unit = "second" if retry_after == 1 else "seconds"
-                resp = make_response(
-                    jsonify(
-                        {
-                            "error": (
-                                f"Rate limit exceeded. Please try again in "
-                                f"{retry_after} {unit}."
-                            ),
-                            "retry_after": retry_after,
-                        }
-                    ),
+                return problem_response(
                     429,
+                    f"Rate limit exceeded. Please try again in {retry_after} {unit}.",
+                    headers={"Retry-After": str(retry_after), **rate_limit_headers},
+                    retry_after=retry_after,
                 )
-                resp.headers["Retry-After"] = str(retry_after)
-                for h_name, h_value in rate_limit_headers.items():
-                    resp.headers[h_name] = h_value
-                return resp
 
         execute_db(
             "UPDATE api_keys SET last_used_at = ? WHERE id = ?",
@@ -306,9 +280,9 @@ def _get_owned_link(code):
         one=True,
     )
     if not row:
-        return None, (jsonify({"error": "Link not found"}), 404)
+        return None, problem_response(404, "Link not found")
     if row["user_id"] != g.api_user["id"]:
-        return None, (jsonify({"error": "Forbidden"}), 403)
+        return None, problem_response(403, "Forbidden")
     return row, None
 
 
@@ -320,37 +294,24 @@ def list_links():
         page = int(request.args.get("page", 1))
         per_page = int(request.args.get("per_page", 20))
     except (TypeError, ValueError):
-        return jsonify({"error": "Invalid pagination parameters"}), 400
+        return problem_response(400, "Invalid pagination parameters")
 
     if page < 1 or page > 1_000_000 or per_page < 1 or per_page > 100:
-        return jsonify({"error": "Invalid pagination parameters"}), 400
+        return problem_response(400, "Invalid pagination parameters")
 
     search = (request.args.get("q") or "").strip()
     state_filter = (request.args.get("state") or "").strip()
     rule_filter = (request.args.get("behavior_rule") or "").strip()
 
     if state_filter and state_filter not in OVERVIEW_FILTER_STATES:
-        return (
-            jsonify(
-                {
-                    "error": (
-                        "state must be one of: " + ", ".join(OVERVIEW_FILTER_STATES)
-                    )
-                }
-            ),
+        return problem_response(
             400,
+            "state must be one of: " + ", ".join(OVERVIEW_FILTER_STATES),
         )
     if rule_filter and rule_filter not in ALLOWED_BEHAVIOR_RULES:
-        return (
-            jsonify(
-                {
-                    "error": (
-                        "behavior_rule must be one of: "
-                        + ", ".join(sorted(ALLOWED_BEHAVIOR_RULES))
-                    )
-                }
-            ),
+        return problem_response(
             400,
+            "behavior_rule must be one of: " + ", ".join(sorted(ALLOWED_BEHAVIOR_RULES)),
         )
 
     where_sql, params = _build_overview_link_filters(
@@ -396,7 +357,7 @@ def create_link():
     """Create a short link via REST API v1."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
-        return jsonify({"error": "JSON object body is required"}), 400
+        return problem_response(400, "JSON object body is required")
 
     user_id = g.api_user["id"]
     user_tier = g.api_user["membership_tier"]
@@ -408,84 +369,52 @@ def create_link():
         one=True,
     )["count"]
     if current_count >= tier_rules["max_links"]:
-        return (
-            jsonify(
-                {
-                    "error": (
-                        f"Tier limit reached: {tier_rules['name']} allows "
-                        f"at most {tier_rules['max_links']} links"
-                    )
-                }
-            ),
+        return problem_response(
             403,
+            f"Tier limit reached: {tier_rules['name']} allows "
+            f"at most {tier_rules['max_links']} links",
         )
 
     primary_url = data.get("primary_url")
     if not _is_valid_http_url(primary_url):
-        return jsonify({"error": "primary_url must be a valid http or https URL"}), 400
+        return problem_response(400, "primary_url must be a valid http or https URL")
     primary_url = primary_url.strip()
 
     returning_url = data.get("returning_url", primary_url)
     if not _is_valid_http_url(returning_url):
-        return jsonify({"error": "returning_url must be a valid http or https URL"}), 400
+        return problem_response(400, "returning_url must be a valid http or https URL")
     returning_url = returning_url.strip()
 
     cta_url = data.get("cta_url", primary_url)
     if not _is_valid_http_url(cta_url):
-        return jsonify({"error": "cta_url must be a valid http or https URL"}), 400
+        return problem_response(400, "cta_url must be a valid http or https URL")
     cta_url = cta_url.strip()
 
     raw_behavior_rule = data.get("behavior_rule", "standard")
     if not isinstance(raw_behavior_rule, str):
-        return jsonify({"error": "Invalid behavior_rule"}), 400
+        return problem_response(400, "Invalid behavior_rule")
     behavior_rule = raw_behavior_rule.strip().lower() or "standard"
     if behavior_rule not in ALLOWED_BEHAVIOR_RULES:
-        return (
-            jsonify(
-                {
-                    "error": (
-                        "behavior_rule must be one of: "
-                        + ", ".join(sorted(ALLOWED_BEHAVIOR_RULES))
-                    )
-                }
-            ),
+        return problem_response(
             400,
+            "behavior_rule must be one of: " + ", ".join(sorted(ALLOWED_BEHAVIOR_RULES)),
         )
     if user_tier == "free" and behavior_rule in ("progression", "password_protected"):
-        return (
-            jsonify(
-                {"error": f"The '{behavior_rule}' feature requires an upgrade."}
-            ),
-            403,
-        )
+        return problem_response(403, f"The '{behavior_rule}' feature requires an upgrade.")
 
     password_hash = None
     raw_password = data.get("password")
     if behavior_rule == "password_protected":
         if not isinstance(raw_password, str) or not raw_password.strip():
-            return (
-                jsonify(
-                    {
-                        "error": (
-                            "password is required when behavior_rule is "
-                            "'password_protected'"
-                        )
-                    }
-                ),
+            return problem_response(
                 400,
+                "password is required when behavior_rule is 'password_protected'",
             )
         password_hash = generate_password_hash(raw_password.strip())
     elif raw_password not in (None, ""):
-        return (
-            jsonify(
-                {
-                    "error": (
-                        "password can only be set when behavior_rule is "
-                        "'password_protected'"
-                    )
-                }
-            ),
+        return problem_response(
             400,
+            "password can only be set when behavior_rule is 'password_protected'",
         )
 
     behavior_rule_id = None
@@ -508,13 +437,13 @@ def create_link():
         data.get("preview_title"), 200, "Preview title"
     )
     if err_msg:
-        return jsonify({"error": err_msg}), 400
+        return problem_response(400, err_msg)
 
     preview_description, err_msg = _clean_preview_text(
         data.get("preview_description"), 500, "Preview description"
     )
     if err_msg:
-        return jsonify({"error": err_msg}), 400
+        return problem_response(400, err_msg)
 
     raw_preview_image = (
         data.get("preview_image")
@@ -523,26 +452,24 @@ def create_link():
     )
     preview_image, err_msg = _clean_preview_image(raw_preview_image)
     if err_msg:
-        return jsonify({"error": err_msg}), 400
+        return problem_response(400, err_msg)
 
     max_clicks, max_clicks_error = parse_max_clicks(data.get("max_clicks"))
     if max_clicks_error:
-        return jsonify({"error": max_clicks_error}), 400
+        return problem_response(400, max_clicks_error)
 
     raw_code = data.get("code")
     if raw_code is not None:
         if not isinstance(raw_code, str) or not _CODE_RE.match(raw_code.strip()):
-            return (
-                jsonify(
-                    {"error": "code must be 3-32 alphanumeric, hyphen, or underscore characters"}
-                ),
+            return problem_response(
                 400,
+                "code must be 3-32 alphanumeric, hyphen, or underscore characters",
             )
         code = raw_code.strip()
         if code.lower() in _RESERVED_CODES:
-            return jsonify({"error": f"Link code '{code}' is reserved"}), 400
+            return problem_response(400, f"Link code '{code}' is reserved")
         if query_db("SELECT id FROM links WHERE code = ?", [code], one=True):
-            return jsonify({"error": "Link code already exists"}), 400
+            return problem_response(400, "Link code already exists")
     else:
         code = generate_code()
 
@@ -558,7 +485,7 @@ def create_link():
             app_hosts=app_hosts,
         )
         if not is_safe:
-            return jsonify({"error": f"{field_name}: {safety_error}"}), 400
+            return problem_response(400, f"{field_name}: {safety_error}")
 
     now = utcnow()
     if "expires_at" in data:
@@ -603,9 +530,9 @@ def create_link():
             ],
         )
     except sqlite3.IntegrityError:
-        return jsonify({"error": "Link code already exists"}), 400
+        return problem_response(400, "Link code already exists")
     except Exception:
-        return jsonify({"error": "Failed to create link"}), 500
+        return problem_response(500, "Failed to create link")
 
     created = query_db(
         f"SELECT {_LINK_FIELDS} FROM links WHERE code = ?",
@@ -621,27 +548,27 @@ def bulk_links():
     """Bulk pause, resume, or delete owned links by link_ids or codes."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
-        return jsonify({"error": "JSON object body is required"}), 400
+        return problem_response(400, "JSON object body is required")
 
     raw_action = data.get("action")
     if not isinstance(raw_action, str):
-        return jsonify({"error": "action must be 'pause', 'resume', or 'delete'"}), 400
+        return problem_response(400, "action must be 'pause', 'resume', or 'delete'")
     action = raw_action.strip().lower()
     if action not in ("pause", "resume", "delete"):
-        return jsonify({"error": "action must be 'pause', 'resume', or 'delete'"}), 400
+        return problem_response(400, "action must be 'pause', 'resume', or 'delete'")
 
     has_ids = "link_ids" in data or "ids" in data
     has_codes = "codes" in data
     if has_ids and has_codes:
-        return jsonify({"error": "Provide either link_ids or codes, not both"}), 400
+        return problem_response(400, "Provide either link_ids or codes, not both")
     if not has_ids and not has_codes:
-        return jsonify({"error": "link_ids or codes is required"}), 400
+        return problem_response(400, "link_ids or codes is required")
 
     user_id = g.api_user["id"]
     if has_codes:
         codes, error = _parse_code_list(data.get("codes"))
         if error:
-            return jsonify({"error": error}), 400
+            return problem_response(400, error)
         placeholders = ", ".join("?" for _ in codes)
         owned_links = query_db(
             f"SELECT id, code, state, auto_disabled, "
@@ -655,7 +582,7 @@ def bulk_links():
         raw_ids = data.get("link_ids") if "link_ids" in data else data.get("ids")
         link_ids, error = _parse_link_id_list(raw_ids)
         if error:
-            return jsonify({"error": error}), 400
+            return problem_response(400, error)
         placeholders = ", ".join("?" for _ in link_ids)
         owned_links = query_db(
             f"SELECT id, code, state, auto_disabled, "
@@ -667,7 +594,7 @@ def bulk_links():
         requested_codes = None
 
     if not owned_links:
-        return jsonify({"error": "No matching links found"}), 404
+        return problem_response(404, "No matching links found")
 
     owned_ids_set = {row["id"] for row in owned_links}
     owned_codes_set = {row["code"] for row in owned_links}
@@ -707,7 +634,7 @@ def bulk_links():
             db.commit()
         except Exception:
             db.rollback()
-            return jsonify({"error": "Failed to delete selected links"}), 500
+            return problem_response(500, "Failed to delete selected links")
 
         for preview_image in preview_images:
             _cleanup_unused_preview_image(preview_image)
@@ -754,22 +681,15 @@ def bulk_links():
         db.commit()
     except Exception:
         db.rollback()
-        return jsonify({"error": "Failed to update selected links"}), 500
+        return problem_response(500, "Failed to update selected links")
 
     if action == "resume" and not updated_ids and skipped_auto_disabled_ids:
-        return (
-            jsonify(
-                {
-                    "error": (
-                        "Selected links were auto-disabled by DDoS protection "
-                        "and cannot be resumed via bulk action"
-                    ),
-                    "updated_count": 0,
-                    "updated_ids": [],
-                    "skipped_auto_disabled_ids": skipped_auto_disabled_ids,
-                }
-            ),
+        return problem_response(
             409,
+            "Selected links were auto-disabled by DDoS protection and cannot be resumed via bulk action",
+            updated_count=0,
+            updated_ids=[],
+            skipped_auto_disabled_ids=skipped_auto_disabled_ids,
         )
 
     payload = {
@@ -805,7 +725,7 @@ def update_link(code):
 
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
-        return jsonify({"error": "JSON object body is required"}), 400
+        return problem_response(400, "JSON object body is required")
 
     user_id = g.api_user["id"]
     user_tier = g.api_user["membership_tier"]
@@ -818,7 +738,7 @@ def update_link(code):
     for field in ("primary_url", "returning_url", "cta_url"):
         if field in data:
             if not _is_valid_http_url(data[field]):
-                return jsonify({"error": f"{field} must be a valid http or https URL"}), 400
+                return problem_response(400, f"{field} must be a valid http or https URL")
             cleaned_url = data[field].strip()
             is_safe, safety_error = validate_destination_url(
                 cleaned_url,
@@ -826,7 +746,7 @@ def update_link(code):
                 app_hosts=app_hosts,
             )
             if not is_safe:
-                return jsonify({"error": f"{field}: {safety_error}"}), 400
+                return problem_response(400, f"{field}: {safety_error}")
             updates.append(f"{field} = ?")
             values.append(cleaned_url)
             if field == "primary_url" and cleaned_url != row["primary_url"]:
@@ -840,25 +760,15 @@ def update_link(code):
     if "behavior_rule" in data:
         raw_rule = data.get("behavior_rule")
         if not isinstance(raw_rule, str):
-            return jsonify({"error": "Invalid behavior_rule"}), 400
+            return problem_response(400, "Invalid behavior_rule")
         new_rule = raw_rule.strip().lower()
         if new_rule not in ALLOWED_BEHAVIOR_RULES:
-            return (
-                jsonify(
-                    {
-                        "error": (
-                            "behavior_rule must be one of: "
-                            + ", ".join(sorted(ALLOWED_BEHAVIOR_RULES))
-                        )
-                    }
-                ),
+            return problem_response(
                 400,
+                "behavior_rule must be one of: " + ", ".join(sorted(ALLOWED_BEHAVIOR_RULES)),
             )
         if user_tier == "free" and new_rule in ("progression", "password_protected"):
-            return (
-                jsonify({"error": f"The '{new_rule}' feature requires an upgrade."}),
-                403,
-            )
+            return problem_response(403, f"The '{new_rule}' feature requires an upgrade.")
         target_rule = new_rule
         updates.append("behavior_rule = ?")
         values.append(new_rule)
@@ -867,43 +777,22 @@ def update_link(code):
         if "password" in data:
             raw_password = data.get("password")
             if not isinstance(raw_password, str) or not raw_password.strip():
-                return (
-                    jsonify(
-                        {
-                            "error": (
-                                "password must be a non-empty string for "
-                                "'password_protected' links"
-                            )
-                        }
-                    ),
+                return problem_response(
                     400,
+                    "password must be a non-empty string for 'password_protected' links",
                 )
             updates.append("password_hash = ?")
             values.append(generate_password_hash(raw_password.strip()))
         elif not row["password_hash"]:
-            return (
-                jsonify(
-                    {
-                        "error": (
-                            "password is required when behavior_rule is "
-                            "'password_protected'"
-                        )
-                    }
-                ),
+            return problem_response(
                 400,
+                "password is required when behavior_rule is 'password_protected'",
             )
     else:
         if "password" in data and data.get("password") not in (None, ""):
-            return (
-                jsonify(
-                    {
-                        "error": (
-                            "password can only be set when behavior_rule is "
-                            "'password_protected'"
-                        )
-                    }
-                ),
+            return problem_response(
                 400,
+                "password can only be set when behavior_rule is 'password_protected'",
             )
         if "behavior_rule" in data:
             updates.append("password_hash = NULL")
@@ -931,7 +820,7 @@ def update_link(code):
         if key in data:
             cleaned, err_msg = _clean_preview_text(data.get(key), limit, label)
             if err_msg:
-                return jsonify({"error": err_msg}), 400
+                return problem_response(400, err_msg)
             updates.append(f"{column} = ?")
             values.append(cleaned)
 
@@ -943,7 +832,7 @@ def update_link(code):
         )
         cleaned, err_msg = _clean_preview_image(raw_image)
         if err_msg:
-            return jsonify({"error": err_msg}), 400
+            return problem_response(400, err_msg)
         updates.append("preview_image = ?")
         values.append(cleaned)
 
@@ -960,25 +849,18 @@ def update_link(code):
     if "max_clicks" in data:
         max_clicks, max_clicks_error = parse_max_clicks(data.get("max_clicks"))
         if max_clicks_error:
-            return jsonify({"error": max_clicks_error}), 400
+            return problem_response(400, max_clicks_error)
         updates.append("max_clicks = ?")
         values.append(max_clicks)
 
     if "state" in data:
         state = data["state"]
         if state not in ("Active", "Paused"):
-            return jsonify({"error": "state must be 'Active' or 'Paused'"}), 400
+            return problem_response(400, "state must be 'Active' or 'Paused'")
         if state == "Active" and row["auto_disabled"]:
-            return (
-                jsonify(
-                    {
-                        "error": (
-                            "Link was automatically disabled by DDoS protection "
-                            "and cannot be resumed"
-                        )
-                    }
-                ),
+            return problem_response(
                 409,
+                "Link was automatically disabled by DDoS protection and cannot be resumed",
             )
         updates.append("state = ?")
         values.append(state)
@@ -986,7 +868,7 @@ def update_link(code):
         values.append(1 if state == "Paused" else 0)
 
     if not updates:
-        return jsonify({"error": "No valid updatable fields provided"}), 400
+        return problem_response(400, "No valid updatable fields provided")
 
     values.extend([row["id"], user_id])
     try:
@@ -995,7 +877,7 @@ def update_link(code):
             values,
         )
     except Exception:
-        return jsonify({"error": "Failed to update link"}), 500
+        return problem_response(500, "Failed to update link")
 
     updated = query_db(
         f"SELECT {_LINK_FIELDS} FROM links WHERE id = ?",
@@ -1025,7 +907,7 @@ def delete_link(code):
         db.commit()
     except Exception:
         db.rollback()
-        return jsonify({"error": "Failed to delete link"}), 500
+        return problem_response(500, "Failed to delete link")
 
     _cleanup_unused_preview_image(row["preview_image"])
     return jsonify({"deleted": True, "code": code}), 200
@@ -1059,7 +941,7 @@ def get_link_stats(code):
             [row["id"]],
         )
     except Exception:
-        return jsonify({"error": "Failed to fetch link statistics"}), 500
+        return problem_response(500, "Failed to fetch link statistics")
 
     return (
         jsonify(
@@ -1097,7 +979,7 @@ def list_behavior_rules():
 def list_security_profiles():
     """List DDoS security profiles owned by the authenticated Elite Pro API user."""
     if g.api_user["membership_tier"] != "elite_pro":
-        return jsonify({"error": "Security profiles are an Elite Pro feature."}), 403
+        return problem_response(403, "Security profiles are an Elite Pro feature.")
     rows = query_db(
         "SELECT id, profile_name, requests_per_ip_per_minute, requests_per_ip_per_hour, "
         "requests_per_link_per_minute, burst_threshold, suspicious_threshold, "
@@ -1134,13 +1016,18 @@ def _build_openapi_spec():
             },
         },
         "content": {
-            "application/json": {
+            "application/problem+json": {
                 "schema": {
                     "type": "object",
                     "properties": {
-                        "error": {"type": "string"},
+                        "type": {"type": "string"},
+                        "title": {"type": "string"},
+                        "status": {"type": "integer"},
+                        "detail": {"type": "string"},
+                        "instance": {"type": "string"},
                         "retry_after": {"type": "integer"},
                     },
+                    "required": ["type", "title", "status", "detail"],
                 }
             }
         },
@@ -1168,8 +1055,14 @@ def _build_openapi_spec():
             "schemas": {
                 "Error": {
                     "type": "object",
-                    "properties": {"error": {"type": "string"}},
-                    "required": ["error"],
+                    "properties": {
+                        "type": {"type": "string"},
+                        "title": {"type": "string"},
+                        "status": {"type": "integer"},
+                        "detail": {"type": "string"},
+                        "instance": {"type": "string"},
+                    },
+                    "required": ["type", "title", "status", "detail"],
                 },
                 "Link": {
                     "type": "object",

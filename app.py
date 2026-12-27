@@ -11,6 +11,7 @@ import sys
 from flask import Flask, abort, current_app, g, jsonify, render_template, request, session
 from config import ADMIN_SESSION_KEY, DATABASE, FLASK_CONFIG, USER_SESSION_KEY, validate_secret_key
 from database import ensure_db, close_db, prune_expired_visits, query_db
+from utils import problem_response
 from ddos_protection import DDoSProtection
 from rate_limiter import ApiKeyRateLimiter, AuthRateLimiter
 
@@ -135,17 +136,35 @@ def create_app() -> Flask:
     app.register_blueprint(ads_bp)
     app.register_blueprint(api_bp)
 
-        # Register custom error handlers
+    # Register custom error handlers
+    _api_error_defaults = {
+        400: "Bad request",
+        401: "Authentication required",
+        403: "You do not have permission to access this resource",
+        429: "Too many requests",
+    }
+    for _status_code, _default_detail in _api_error_defaults.items():
+        def _make_handler(code=_status_code, default_msg=_default_detail):
+            def _handler(error):
+                detail = getattr(error, "description", None)
+                if not isinstance(detail, str) or not detail:
+                    detail = default_msg
+                if request.path.startswith("/api/v1/"):
+                    return problem_response(code, detail)
+                return detail, code
+            return _handler
+        app.register_error_handler(_status_code, _make_handler())
+
     @app.errorhandler(404)
     def not_found_error(error):
         if request.path.startswith("/api/v1/"):
-            return jsonify({"error": "Endpoint not found"}), 404
+            return problem_response(404, "Endpoint not found")
         return render_template("404.html"), 404
 
     @app.errorhandler(500)
     def internal_error(error):
         if request.path.startswith("/api/v1/"):
-            return jsonify({"error": "Internal server error"}), 500
+            return problem_response(500, "Internal server error")
         return render_template("500.html"), 500
 
    
@@ -229,6 +248,8 @@ def _verify_csrf():
         or request.headers.get("X-CSRF-Token")
     )
     if not expected or not provided or not hmac.compare_digest(expected, provided):
+        if request.path.startswith("/api/v1/"):
+            return problem_response(403, "Invalid or missing CSRF token")
         if request.is_json or request.headers.get("X-Requested-With") == "XMLHttpRequest":
             return jsonify({"success": False, "error": "Invalid or missing CSRF token"}), 403
         abort(403)
@@ -271,7 +292,7 @@ def _before_request():
             
             if not (is_admin or is_exempt):
                 if is_api_v1:
-                    return jsonify({"error": "Service temporarily unavailable for maintenance"}), 503
+                    return problem_response(503, "Service temporarily unavailable for maintenance")
                 # Clear user session to force re-login after maintenance
                 session.pop(USER_SESSION_KEY, None)
                 g.user = None
