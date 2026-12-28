@@ -100,7 +100,9 @@ All optional configuration lives in `.env` (see [`.env.example`](.env.example)):
 | `SMTP_HOST` | SMTP server hostname (defaults to `smtp.gmail.com`) |
 | `SMTP_PORT` | SMTP server port (defaults to `587`) |
 | `SMTP_TIMEOUT` | SMTP socket timeout in seconds (defaults to `10`) |
-| `IP2LOCATION_API_KEY` | Optional IP2Location API key for detailed IP geolocation |
+| `ADMIN_PASSWORD` | Password for `/admin/login` (required unless `ADMIN_PASSWORD_HASH` or an active `admin_users` row is configured) |
+| `ADMIN_PASSWORD_HASH` | Pre-hashed Werkzeug password hash for `/admin/login` (takes precedence over `ADMIN_PASSWORD`) |
+| `IP2LOCATION_API_KEY` | Optional IP2Location API key for detailed IP geolocation (skips IP2Location and falls back to `ip-api.com` when unset) |
 | `SMARTLINK_DB` | Optional path to the SQLite database file (defaults to `smart_links.db` in the project root; use an absolute path) |
 | `AUTH_RATE_LIMIT_ENABLED` | Set to `0`/`false` to disable sliding-window throttling on auth and `/contact` routes (enabled by default) |
 | `AUTH_RATE_LIMIT_BYPASS` | Set to `1`/`true` to bypass auth/contact rate limits in automated test environments |

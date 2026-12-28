@@ -78,7 +78,7 @@ Every contribution follows this 4-step workflow:
    ```bash
    cp .env.example .env
    ```
-   All variables in `.env.example` (`FLASK_SECRET`, `EMAIL_USER`, `EMAIL_PASS`, `IP2LOCATION_API_KEY`) have safe development fallbacks or mock console logging if left blank locally.
+   `FLASK_SECRET`, `EMAIL_USER`, and `EMAIL_PASS` have safe local defaults or mock console logging if left blank. `IP2LOCATION_API_KEY` is optional (no key is bundled; geolocation falls back to `ip-api.com` when unset). Set `ADMIN_PASSWORD` (or `ADMIN_PASSWORD_HASH`) in `.env` if you want to log into `/admin`.
 6. **Start the Flask server:**
    ```bash
    python app.py

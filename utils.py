@@ -549,34 +549,35 @@ def get_api_location(ip: str) -> dict:
         else:
             return {'status': 'private'}
 
-    # Priority 1: IP2Location.io
-    try:
-        api_key = os.environ.get("IP2LOCATION_API_KEY", "E7A157580629094000305F862A145025")
-        url = f"https://api.ip2location.io/?key={api_key}&ip={lookup_ip}&format=json"
-        response = requests.get(url, timeout=3)
-        
-        if response.status_code == 200:
-            data = response.json()
-            if 'country_name' in data:
-                mapped_data = {
-                    'status': 'success',
-                    'country': data.get('country_name'),
-                    'countryCode': data.get('country_code'),
-                    'regionName': data.get('region_name'),
-                    'city': data.get('city_name'),
-                    'lat': data.get('latitude'),
-                    'lon': data.get('longitude'),
-                    'timezone': data.get('time_zone'),
-                    'isp': data.get('isp'),
-                    'org': data.get('as')
-                }
-                geo_cache.set(lookup_ip, mapped_data)
-                if canonical_ip != lookup_ip:
-                    geo_cache.set(canonical_ip, mapped_data)
-                return mapped_data
-    except Exception as e:
-        print(f"IP2Location error: {e}")
-        print("Falling back to ip-api.com...")
+    # Priority 1: IP2Location.io (only when API key is explicitly configured)
+    api_key = (os.environ.get("IP2LOCATION_API_KEY") or "").strip()
+    if api_key:
+        try:
+            url = f"https://api.ip2location.io/?key={api_key}&ip={lookup_ip}&format=json"
+            response = requests.get(url, timeout=3)
+
+            if response.status_code == 200:
+                data = response.json()
+                if 'country_name' in data:
+                    mapped_data = {
+                        'status': 'success',
+                        'country': data.get('country_name'),
+                        'countryCode': data.get('country_code'),
+                        'regionName': data.get('region_name'),
+                        'city': data.get('city_name'),
+                        'lat': data.get('latitude'),
+                        'lon': data.get('longitude'),
+                        'timezone': data.get('time_zone'),
+                        'isp': data.get('isp'),
+                        'org': data.get('as')
+                    }
+                    geo_cache.set(lookup_ip, mapped_data)
+                    if canonical_ip != lookup_ip:
+                        geo_cache.set(canonical_ip, mapped_data)
+                    return mapped_data
+        except Exception as e:
+            print(f"IP2Location error: {e}")
+            print("Falling back to ip-api.com...")
 
     # Priority 2: ip-api.com (Fallback)
     try:

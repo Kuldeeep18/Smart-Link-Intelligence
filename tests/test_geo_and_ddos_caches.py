@@ -125,6 +125,8 @@ class TestGeoAndIspValidationAndCaching(unittest.TestCase):
             self.assertEqual(mock_fallback.call_count, len(non_global_ips) * 2)
 
     def test_detect_region_and_detailed_location_deduplicate_geo_lookup(self):
+        import os
+
         fake_resp = MagicMock()
         fake_resp.status_code = 200
         fake_resp.json.return_value = {
@@ -138,7 +140,8 @@ class TestGeoAndIspValidationAndCaching(unittest.TestCase):
             "isp": "Google LLC",
             "as": "AS15169 Google LLC",
         }
-        with patch("utils.requests.get", return_value=fake_resp) as mock_get:
+        with patch.dict(os.environ, {"IP2LOCATION_API_KEY": "test-key"}, clear=False), \
+             patch("utils.requests.get", return_value=fake_resp) as mock_get:
             region = utils.detect_region("8.8.8.8")
             details = utils.get_detailed_location("8.8.8.8")
 
@@ -148,6 +151,8 @@ class TestGeoAndIspValidationAndCaching(unittest.TestCase):
         self.assertEqual(mock_get.call_count, 1)
 
     def test_private_ip_deduplicates_public_ip_fallback_across_calls(self):
+        import os
+
         fake_resp = MagicMock()
         fake_resp.status_code = 200
         fake_resp.json.return_value = {
@@ -165,7 +170,8 @@ class TestGeoAndIspValidationAndCaching(unittest.TestCase):
         isp_resp.status_code = 200
         isp_resp.json.return_value = {"isp": "Reliance Jio Infocomm", "org": "Jio"}
 
-        with patch("utils.get_public_ip_fallback", return_value="103.21.244.1") as mock_fallback, \
+        with patch.dict(os.environ, {"IP2LOCATION_API_KEY": "test-key"}, clear=False), \
+             patch("utils.get_public_ip_fallback", return_value="103.21.244.1") as mock_fallback, \
              patch("utils.requests.get", side_effect=[fake_resp, isp_resp]) as mock_get, \
              patch("socket.gethostbyaddr", side_effect=socket.herror("no rdns")):
             region = utils.detect_region("172.16.0.10")

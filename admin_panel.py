@@ -10,6 +10,7 @@ Features:
 """
 
 import hashlib
+import hmac
 import os
 import sqlite3
 import csv
@@ -54,11 +55,58 @@ admin_bp.add_app_template_filter(get_activity_badge_color, 'get_activity_badge_c
 admin_bp.add_app_template_filter(get_activity_icon, 'get_activity_icon')
 
 # Admin configuration
-ADMIN_PASSWORD_HASH = generate_password_hash("admin123")  # Change this in production
 AD_REVENUE_RATES = {
     "large": 0.05,  # $0.05 per large ad impression
     "small": 0.02   # $0.02 per small ad impression
 }
+
+
+def _get_env_admin_password_hash():
+    """Return a password hash derived from environment variables, or None if unset."""
+    env_hash = (os.environ.get("ADMIN_PASSWORD_HASH") or "").strip()
+    if env_hash:
+        return env_hash
+    env_password = (os.environ.get("ADMIN_PASSWORD") or "").strip()
+    if env_password:
+        return generate_password_hash(env_password)
+    return None
+
+
+def _safe_check_password_hash(pwhash: str, password: str) -> bool:
+    """Safely verify a Werkzeug password hash, failing closed on malformed hashes."""
+    if not pwhash:
+        return False
+    try:
+        return check_password_hash(pwhash, password)
+    except ValueError:
+        return False
+
+
+def _verify_admin_password(password: str):
+    """Verify an admin password against env config or active admin_users rows.
+
+    Returns (authenticated: bool, configured: bool).
+    """
+    env_hash = (os.environ.get("ADMIN_PASSWORD_HASH") or "").strip()
+    if env_hash:
+        return _safe_check_password_hash(env_hash, password), True
+
+    env_password = (os.environ.get("ADMIN_PASSWORD") or "").strip()
+    if env_password:
+        return hmac.compare_digest(password, env_password), True
+
+    try:
+        rows = query_db("SELECT password_hash FROM admin_users WHERE is_active = 1")
+    except sqlite3.Error:
+        rows = []
+
+    if not rows:
+        return False, False
+
+    for row in rows:
+        if _safe_check_password_hash(row["password_hash"], password):
+            return True, True
+    return False, True
 
 @admin_bp.before_request
 def load_user_context():
@@ -237,13 +285,15 @@ def ensure_admin_tables():
         )
     """)
     
-    # Create default admin user if none exists
+    # Seed default admin user only when admin credentials are explicitly configured
     admin_exists = conn.execute("SELECT COUNT(*) FROM admin_users").fetchone()[0]
     if admin_exists == 0:
-        conn.execute(
-            "INSERT INTO admin_users (username, password_hash) VALUES (?, ?)",
-            ["admin", ADMIN_PASSWORD_HASH]
-        )
+        configured_hash = _get_env_admin_password_hash()
+        if configured_hash:
+            conn.execute(
+                "INSERT INTO admin_users (username, password_hash) VALUES (?, ?)",
+                ["admin", configured_hash]
+            )
     
     # Indexes for admin hot-path queries
     conn.execute("CREATE INDEX IF NOT EXISTS idx_user_activity_user_id_timestamp ON user_activity(user_id, timestamp)")
@@ -270,8 +320,12 @@ def admin_login():
             flash("Password is required", "danger")
             return render_template('admin/login.html')
         
-        # Check against hardcoded admin password (always require password)
-        if check_password_hash(ADMIN_PASSWORD_HASH, password):
+        authenticated, configured = _verify_admin_password(password)
+        if not configured:
+            flash("Admin authentication is not configured. Set ADMIN_PASSWORD or ADMIN_PASSWORD_HASH.", "danger")
+            return render_template('admin/login.html')
+
+        if authenticated:
             session[ADMIN_SESSION_KEY] = True
             session.permanent = False  # Session expires when browser closes
             

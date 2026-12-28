@@ -99,15 +99,17 @@ class AuthGuardTests(AdminTestCase):
         self.assertEqual(len(self.sql("SELECT id FROM users")), 2)
 
     def test_login_password_and_logout(self):
-        self.client.post("/admin/login", data={"password": "wrong"})
-        self.assertEqual(self.client.get("/admin/dashboard").status_code, 302)
+        from unittest.mock import patch
 
-        password = os.environ.get("ADMIN_PASSWORD") or "admin123"
-        self.client.post("/admin/login", data={"password": password})
-        self.assertEqual(self.client.get("/admin/dashboard").status_code, 200)
+        with patch.dict(os.environ, {"ADMIN_PASSWORD": "test-admin-secret"}, clear=False):
+            self.client.post("/admin/login", data={"password": "wrong"})
+            self.assertEqual(self.client.get("/admin/dashboard").status_code, 302)
 
-        self.client.get("/admin/logout")
-        self.assertEqual(self.client.get("/admin/dashboard").status_code, 302)
+            self.client.post("/admin/login", data={"password": "test-admin-secret"})
+            self.assertEqual(self.client.get("/admin/dashboard").status_code, 200)
+
+            self.client.get("/admin/logout")
+            self.assertEqual(self.client.get("/admin/dashboard").status_code, 302)
 
     def test_admin_pages_render(self):
         self.login_admin()
