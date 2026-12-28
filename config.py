@@ -41,6 +41,13 @@ def _env_positive_int(name: str, default: int = 1) -> int:
 TRUST_PROXY_HEADERS = _env_flag("TRUST_PROXY_HEADERS", False)
 PROXY_HOP_COUNT = _env_positive_int("PROXY_HOP_COUNT", 1)
 
+# Rate-Limit Storage Configuration
+# Supported backends: "sqlite" (shared across workers via WAL), "memory", "redis".
+RATE_LIMIT_BACKEND = (os.environ.get("RATE_LIMIT_BACKEND") or "sqlite").strip().lower()
+RATE_LIMIT_STORAGE_URL = (
+    os.environ.get("RATE_LIMIT_STORAGE_URL") or os.environ.get("REDIS_URL") or ""
+).strip()
+
 # Database Configuration
 # Override with the SMARTLINK_DB environment variable (e.g. in .env); defaults to
 # smart_links.db next to this file so the app works from any working directory.

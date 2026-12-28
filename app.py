@@ -120,9 +120,9 @@ def create_app() -> Flask:
     ensure_db()
     ensure_admin_tables()
     
-    # Initialize shared per-process DDoS Protection and rate limiter instances
+    # Initialize shared DDoS Protection and rate limiter instances
     app.extensions["ddos"] = DDoSProtection(DATABASE)
-    app.extensions["auth_limiter"] = AuthRateLimiter()
+    app.extensions["auth_limiter"] = AuthRateLimiter(db_path=DATABASE)
     app.extensions["api_limiter"] = ApiKeyRateLimiter()
     
     # Register blueprints

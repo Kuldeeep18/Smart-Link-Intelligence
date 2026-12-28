@@ -47,7 +47,7 @@ class FakeClock:
 class TestAuthRateLimiterUnit(unittest.TestCase):
     def test_sliding_window_throttles_and_resets_after_expiry(self):
         clock = FakeClock()
-        limiter = AuthRateLimiter(limits={"login": (3, 60)}, clock=clock)
+        limiter = AuthRateLimiter(limits={"login": (3, 60)}, clock=clock, backend="memory")
 
         for _ in range(3):
             allowed, retry_after = limiter.check_and_record("login", "198.51.100.1", identifier="alice")
@@ -70,7 +70,9 @@ class TestAuthRateLimiterUnit(unittest.TestCase):
 
     def test_independent_buckets_per_ip_endpoint_and_account(self):
         clock = FakeClock()
-        limiter = AuthRateLimiter(limits={"login": (2, 60), "signup": (2, 60)}, clock=clock)
+        limiter = AuthRateLimiter(
+            limits={"login": (2, 60), "signup": (2, 60)}, clock=clock, backend="memory"
+        )
 
         # Exhaust IP A on login for alice
         self.assertEqual(limiter.check_and_record("login", "203.0.113.10", "alice"), (True, 0))
@@ -92,7 +94,7 @@ class TestAuthRateLimiterUnit(unittest.TestCase):
 
     def test_bounded_memory_cleanup_evicts_excess_keys(self):
         clock = FakeClock()
-        limiter = AuthRateLimiter(limits={"login": (2, 60)}, max_keys=10, clock=clock)
+        limiter = AuthRateLimiter(limits={"login": (2, 60)}, max_keys=10, clock=clock, backend="memory")
 
         for i in range(50):
             limiter.check_and_record("login", f"192.0.2.{i}")
@@ -101,7 +103,7 @@ class TestAuthRateLimiterUnit(unittest.TestCase):
 
     def test_thread_safety_under_concurrent_requests(self):
         clock = FakeClock()
-        limiter = AuthRateLimiter(limits={"login": (5, 60)}, clock=clock)
+        limiter = AuthRateLimiter(limits={"login": (5, 60)}, clock=clock, backend="memory")
         results: list[bool] = []
         results_lock = threading.Lock()
 
@@ -121,21 +123,26 @@ class TestAuthRateLimiterUnit(unittest.TestCase):
 
     def test_identifiers_are_hashed_before_keying(self):
         clock = FakeClock()
-        limiter = AuthRateLimiter(limits={"login": (2, 60)}, clock=clock)
+        limiter = AuthRateLimiter(limits={"login": (2, 60)}, clock=clock, backend="memory")
         huge_ident = "victim+" + ("x" * 100_000) + "@example.com"
 
         allowed, _ = limiter.check_and_record("login", "198.51.100.5", identifier=huge_ident)
         self.assertTrue(allowed)
 
         expected_digest = hashlib.sha256(huge_ident.strip().lower().encode("utf-8")).hexdigest()
-        acct_keys = [k for k in limiter._buckets if k[1].startswith("acct:")]
-        self.assertEqual(acct_keys, [("login", f"acct:{expected_digest}")])
-        for _, key_part in limiter._buckets:
-            self.assertLessEqual(len(key_part), 72)
+        acct_keys = [k for k in limiter._buckets if ":acct:" in k]
+        self.assertEqual(acct_keys, [f"auth:login:acct:{expected_digest}"])
+        for storage_key in limiter._buckets:
+            self.assertLessEqual(len(storage_key), 84)
 
     def test_memory_bound_respects_custom_env_window(self):
         clock = FakeClock(initial=1000.0)
-        limiter = AuthRateLimiter(limits={"login": (5, 60), "signup": (5, 60)}, max_keys=10, clock=clock)
+        limiter = AuthRateLimiter(
+            limits={"login": (5, 60), "signup": (5, 60)},
+            max_keys=10,
+            clock=clock,
+            backend="memory",
+        )
 
         orig_window = os.environ.get("AUTH_LIMIT_LOGIN_WINDOW")
         try:
@@ -154,8 +161,8 @@ class TestAuthRateLimiterUnit(unittest.TestCase):
             limiter.check_and_record("login", "192.0.2.9")
 
             self.assertEqual(len(limiter._buckets), 10)
-            self.assertNotIn(("signup", "ip:198.51.100.1"), limiter._buckets)
-            self.assertIn(("login", "ip:192.0.2.0"), limiter._buckets)
+            self.assertNotIn("auth:signup:ip:198.51.100.1", limiter._buckets)
+            self.assertIn("auth:login:ip:192.0.2.0", limiter._buckets)
         finally:
             if orig_window is None:
                 os.environ.pop("AUTH_LIMIT_LOGIN_WINDOW", None)
@@ -302,9 +309,8 @@ class TestAuthRateLimitingEndpoints(unittest.TestCase):
             )
             self.assertEqual(bad.status_code, 200)
 
-            acct_key = ("login", f"acct:{_hash_identifier('alice')}")
             limiter = self.flask_app.extensions["auth_limiter"]
-            self.assertIn(acct_key, limiter._buckets)
+            self.assertTrue(limiter.has_account_bucket("login", "alice"))
 
             for idx in range(5):
                 ok = self.client.post(
@@ -314,7 +320,7 @@ class TestAuthRateLimitingEndpoints(unittest.TestCase):
                     follow_redirects=False,
                 )
                 self.assertEqual(ok.status_code, 302)
-                self.assertNotIn(acct_key, limiter._buckets)
+                self.assertFalse(limiter.has_account_bucket("login", "alice"))
         finally:
             config.TRUST_PROXY_HEADERS = orig_trust
 

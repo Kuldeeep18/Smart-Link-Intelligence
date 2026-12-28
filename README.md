@@ -112,8 +112,10 @@ All optional configuration lives in `.env` (see [`.env.example`](.env.example)):
 | `AUTH_RATE_LIMIT_BYPASS` | Set to `1`/`true` to bypass auth/contact rate limits in automated test environments |
 | `AUTH_RATE_LIMIT_MAX_KEYS` | Maximum in-memory sliding-window buckets retained per worker process (defaults to `10000`) |
 | `AUTH_LIMIT_<ACTION>_MAX` / `_WINDOW` | Override default limit and window seconds for `LOGIN` (`5/60s`), `ADMIN_LOGIN` (`5/300s`), `SIGNUP` (`5/300s`), `FORGOT_PASSWORD` (`5/300s`), `RESET_PASSWORD` (`5/300s`), or `CONTACT` (`5/300s`) |
+| `RATE_LIMIT_BACKEND` | Shared storage backend for `AuthRateLimiter` and `DDoSProtection`: `sqlite` (default, WAL table shared across workers), `redis`, or `memory` |
+| `RATE_LIMIT_STORAGE_URL` / `REDIS_URL` | Redis connection URL when `RATE_LIMIT_BACKEND=redis` (optional; requires installing `redis`) |
 
-> **Multi-worker note:** Both `DDoSProtection` and `AuthRateLimiter` store sliding-window counters in per-process memory. When running multiple WSGI/Gunicorn workers, each worker maintains independent rate-limit counters unless backed by a shared external store.
+> **Multi-worker note:** Both `DDoSProtection` and `AuthRateLimiter` share sliding-window counters across Gunicorn/WSGI workers by default via SQLite WAL mode (`RATE_LIMIT_BACKEND=sqlite`), with an optional Redis backend (`RATE_LIMIT_BACKEND=redis`) for multi-host deployments and an in-memory backend (`RATE_LIMIT_BACKEND=memory`) for isolated tests.
 
 ### Retention pruning
 

@@ -315,6 +315,23 @@ def ensure_db():
     conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_key_hash ON api_keys(key_hash)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_user_id ON api_keys(user_id)")
 
+    # Shared sliding-window rate-limit entries (used by AuthRateLimiter and DDoSProtection)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS rate_limit_entries (
+            bucket_key TEXT NOT NULL,
+            ts REAL NOT NULL,
+            expires_at REAL NOT NULL
+        )
+    """)
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_rate_limit_key_ts "
+        "ON rate_limit_entries(bucket_key, ts)"
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_rate_limit_expires_at "
+        "ON rate_limit_entries(expires_at)"
+    )
+
     conn.commit()
     conn.close()
 

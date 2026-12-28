@@ -11,6 +11,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 from functools import wraps
 from database import query_db, execute_db
 from config import DATABASE, MEMBERSHIP_TIERS
+from rate_limiter import MemoryRateLimitStore, _normalize_ip_key, create_rate_limit_store
 from utils import hash_value, _env_int, get_effective_tier, utcnow
 
 # Create Blueprint for DDoS protection routes
@@ -136,13 +137,24 @@ def ddos_required(f):
     return decorated_function
 
 class DDoSProtection:
-    """In-memory per-IP rate limiting and DB-backed link DDoS protection.
+    """Sliding-window per-IP rate limiting and DB-backed link DDoS protection.
 
-    Note: ``self.request_cache`` counters are per-process; when running with
-    multiple gunicorn workers, each worker maintains independent counters.
+    Uses the pluggable ``RateLimitStore`` backend configured via
+    ``RATE_LIMIT_BACKEND`` (default: shared SQLite WAL table, with optional
+    Redis and in-memory backends).
     """
 
-    def __init__(self, database_path, max_cache_keys=None, cleanup_interval_seconds=60):
+    def __init__(
+        self,
+        database_path,
+        max_cache_keys=None,
+        cleanup_interval_seconds=60,
+        *,
+        backend=None,
+        redis_url=None,
+        store=None,
+        clock=None,
+    ):
         self.db_path = database_path
         self.rate_limits = {
             'requests_per_ip_per_minute': 60,
@@ -164,8 +176,34 @@ class DDoSProtection:
         self._max_cache_keys = max(1, int(resolved_max))
         self._cleanup_interval = timedelta(seconds=max(1, int(cleanup_interval_seconds)))
         self._last_cleanup = utcnow()
-        self.request_cache = OrderedDict()
+        if store is not None:
+            self._store = store
+        else:
+            self._store = create_rate_limit_store(
+                backend=backend,
+                db_path=database_path,
+                redis_url=redis_url,
+                max_keys=self._max_cache_keys,
+                cleanup_interval_seconds=cleanup_interval_seconds,
+                window_resolver=lambda _key: 3600.0,
+            )
+        if clock is not None:
+            self._clock = clock
+        elif isinstance(self._store, MemoryRateLimitStore):
+            self._clock = time.monotonic
+        else:
+            self._clock = time.time
+        # Expose backing dict when running on MemoryRateLimitStore.
+        self.request_cache = (
+            self._store._buckets
+            if isinstance(self._store, MemoryRateLimitStore)
+            else OrderedDict()
+        )
         self._cache_lock = threading.Lock()
+
+    @property
+    def store(self):
+        return self._store
         
     def get_link_rules(self, link_id):
         """Get DDoS rules for a link (custom or default)"""
@@ -197,62 +235,36 @@ class DDoSProtection:
         
         
     def check_rate_limit(self, ip_address, link_id=None):
-        """Check if request should be rate limited"""
-        now = utcnow()
-        
+        """Check if request should be rate limited."""
+        now = float(self._clock())
+
         # Get rules for this link
         rules = self.get_link_rules(link_id)
+        cache_key = f"ddos:ip:{_normalize_ip_key(ip_address)}"
+        check_rules = [
+            (cache_key, rules['requests_per_ip_per_minute'], 60.0),
+            (cache_key, rules['requests_per_ip_per_hour'], 3600.0),
+            (cache_key, rules['burst_threshold'], 10.0),
+        ]
 
-        violation = None
-        with self._cache_lock:
-            # Prune only this IP's bucket on access; run global/bounded eviction periodically or when over cap
-            cache_key = f"ip_{ip_address}"
-            hour_ago = now - timedelta(hours=1)
-            ip_requests = [
-                req for req in self.request_cache.get(cache_key, [])
-                if req > hour_ago
-            ]
-            if cache_key in self.request_cache:
-                self.request_cache.move_to_end(cache_key)
+        allowed, _retry_after, _violated = self._store.check_and_record(
+            check_rules,
+            [cache_key],
+            now,
+            inclusive_limit=True,
+            retention_window=3600.0,
+        )
 
-            # Count requests in last minute
-            minute_ago = now - timedelta(minutes=1)
-            recent_requests = [req for req in ip_requests if req > minute_ago]
-            if len(recent_requests) > rules['requests_per_ip_per_minute']:
+        if not allowed:
+            if self._store.count(cache_key, now - 60.0) > rules['requests_per_ip_per_minute']:
+                violation = ('rate_limit', 2, 'rate_limited')
+            elif self._store.count(cache_key, now - 3600.0) > rules['requests_per_ip_per_hour']:
+                violation = ('hourly_rate_limit', 2, 'rate_limited')
+            elif self._store.count(cache_key, now - 10.0) > rules['burst_threshold']:
+                violation = ('burst_attack', 4, 'burst_attack')
+            else:
                 violation = ('rate_limit', 2, 'rate_limited')
 
-            if violation is None:
-                # Count requests in last hour
-                if len(ip_requests) > rules['requests_per_ip_per_hour']:
-                    violation = ('hourly_rate_limit', 2, 'rate_limited')
-
-            if violation is None:
-                # Check for burst attacks (requests in 10 seconds)
-                burst_window = now - timedelta(seconds=10)
-                burst_requests = [req for req in ip_requests if req > burst_window]
-                if len(burst_requests) > rules['burst_threshold']:
-                    violation = ('burst_attack', 4, 'burst_attack')
-
-            if violation is None:
-                # Add current request to cache
-                ip_requests.append(now)
-                self.request_cache[cache_key] = ip_requests
-                self.request_cache.move_to_end(cache_key)
-            elif ip_requests:
-                self.request_cache[cache_key] = ip_requests
-            else:
-                self.request_cache.pop(cache_key, None)
-
-            if now - self._last_cleanup >= self._cleanup_interval:
-                self._cleanup_cache(now, max_probe=256)
-                self._last_cleanup = now
-
-            if len(self.request_cache) > self._max_cache_keys:
-                self._cleanup_cache(now, max_probe=64)
-                while len(self.request_cache) > self._max_cache_keys:
-                    self.request_cache.popitem(last=False)
-
-        if violation is not None:
             event_type, severity, status = violation
             self._log_ddos_event(link_id, event_type, severity, ip_address)
             return False, status

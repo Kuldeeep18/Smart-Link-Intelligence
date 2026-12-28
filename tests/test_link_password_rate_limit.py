@@ -186,8 +186,7 @@ class LinkPasswordRateLimitTests(unittest.TestCase):
             environ_base={"REMOTE_ADDR": "203.0.113.4"},
         )
         self.assertEqual(ok.status_code, 302)
-        acct_key = self.limiter._account_key("link_password", "pw-dist")
-        self.assertNotIn(acct_key, self.limiter._buckets)
+        self.assertFalse(self.limiter.has_account_bucket("link_password", "pw-dist"))
 
 
 if __name__ == "__main__":
