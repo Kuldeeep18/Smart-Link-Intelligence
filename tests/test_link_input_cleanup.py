@@ -1,8 +1,10 @@
 """Regression tests for behavior-rule, preview URL, and preview-file cleanup (#137)."""
 
 import hashlib
+import io
 import json
 import os
+import socket
 import sqlite3
 import tempfile
 import unittest
@@ -26,6 +28,17 @@ class LinkInputCleanupTests(unittest.TestCase):
         self.db_path = os.path.join(self.tmp.name, "test.db")
         self.upload_dir = os.path.join(self.tmp.name, "uploads")
         os.makedirs(self.upload_dir, exist_ok=True)
+
+        # SSRF validation resolves destination hosts; pin DNS to a public IP
+        # so these tests don't depend on the runner's resolver.
+        dns_patcher = patch(
+            "utils.socket.getaddrinfo",
+            side_effect=lambda host, port, *a, **k: [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 80))
+            ],
+        )
+        dns_patcher.start()
+        self.addCleanup(dns_patcher.stop)
 
         for mod in (database, admin_panel, config, app_module):
             patcher = patch.object(mod, "DATABASE", self.db_path)
@@ -151,3 +164,160 @@ class LinkInputCleanupTests(unittest.TestCase):
         response = self.client.post(f"/delete-link/{first_id}")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(os.path.exists(path))
+
+    # --- #206: preview mode, upload handling, cleanup on every delete path ---
+
+    def _insert_link(self, code, preview_image=None, max_clicks=None):
+        conn = self._conn()
+        link_id = conn.execute(
+            "INSERT INTO links (user_id, code, primary_url, returning_url, cta_url,"
+            " behavior_rule, created_at, preview_image, max_clicks)"
+            " VALUES (?, ?, ?, ?, ?, 'standard', datetime('now'), ?, ?)",
+            (
+                self.user_id, code, "https://example.com", "https://example.com",
+                "https://example.com", preview_image, max_clicks,
+            ),
+        ).lastrowid
+        conn.commit()
+        conn.close()
+        return link_id
+
+    def _write_upload(self, filename):
+        path = os.path.join(self.upload_dir, filename)
+        with open(path, "wb") as handle:
+            handle.write(b"png")
+        return path
+
+    def test_preview_mode_logs_no_visit_and_uses_uploads_url(self):
+        filename = "preview_og_1.png"
+        self._write_upload(filename)
+        link_id = self._insert_link("prev206", preview_image=filename, max_clicks=1)
+
+        response = self.client.get("/r/prev206?preview=1")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(f"/uploads/{filename}".encode(), response.data)
+        self.assertNotIn(b"/static/uploads/", response.data)
+        conn = self._conn()
+        visits = conn.execute(
+            "SELECT COUNT(*) FROM visits WHERE link_id = ?", (link_id,)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(visits, 0)
+
+    def test_create_rejects_disallowed_preview_image_extension(self):
+        response = self.client.post(
+            "/create",
+            data={
+                "primary_url": "https://example.com",
+                "behavior_rule": "standard",
+                "code": "badext206",
+                "preview_image": (io.BytesIO(b"evil"), "payload.exe"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 302)
+        with self.client.session_transaction() as sess:
+            flashes = [msg for _, msg in sess.get("_flashes", [])]
+        self.assertTrue(any("Invalid preview image type" in msg for msg in flashes))
+        conn = self._conn()
+        count = conn.execute(
+            "SELECT COUNT(*) FROM links WHERE code = ?", ("badext206",)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(count, 0)
+        self.assertEqual(os.listdir(self.upload_dir), [])
+
+    def test_create_saves_preview_upload_to_configured_folder(self):
+        response = self.client.post(
+            "/create",
+            data={
+                "primary_url": "https://example.com",
+                "behavior_rule": "standard",
+                "code": "goodimg206",
+                "preview_image": (io.BytesIO(b"png"), "pic.png"),
+            },
+            content_type="multipart/form-data",
+        )
+        self.assertEqual(response.status_code, 302)
+        conn = self._conn()
+        preview_image = conn.execute(
+            "SELECT preview_image FROM links WHERE code = ?", ("goodimg206",)
+        ).fetchone()[0]
+        conn.close()
+        self.assertTrue(preview_image)
+        self.assertTrue(os.path.isfile(os.path.join(self.upload_dir, preview_image)))
+
+    def test_create_removes_upload_when_insert_fails(self):
+        # Duplicate code is rejected before upload, so force the INSERT itself
+        # to fail after the file is saved.
+        with patch("routes.links.execute_db", side_effect=sqlite3.IntegrityError("boom")):
+            response = self.client.post(
+                "/create",
+                data={
+                    "primary_url": "https://example.com",
+                    "behavior_rule": "standard",
+                    "code": "orphan206",
+                    "preview_image": (io.BytesIO(b"png"), "pic.png"),
+                },
+                content_type="multipart/form-data",
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(os.listdir(self.upload_dir), [])
+
+    def test_bulk_delete_removes_unreferenced_preview_upload(self):
+        filename = "preview_bulk_206.png"
+        path = self._write_upload(filename)
+        link_id = self._insert_link("bulk206", preview_image=filename)
+
+        response = self.client.post(
+            "/links/bulk-delete",
+            data=json.dumps({"link_ids": [link_id]}),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(os.path.exists(path))
+
+    def test_update_link_clearing_preview_removes_upload(self):
+        filename = "preview_upd_206.png"
+        path = self._write_upload(filename)
+        link_id = self._insert_link("upd206", preview_image=filename)
+
+        response = self.client.post(
+            "/update-link",
+            data=json.dumps(
+                {
+                    "id": link_id,
+                    "primary_url": "https://example.com",
+                    "preview_image": "",
+                }
+            ),
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(os.path.exists(path))
+
+    def test_api_delete_removes_unreferenced_preview_upload(self):
+        filename = "preview_api_206.png"
+        path = self._write_upload(filename)
+        self._insert_link("api206", preview_image=filename)
+
+        raw_token = "sli_test_token_206"
+        conn = self._conn()
+        conn.execute(
+            "INSERT INTO api_keys (user_id, name, key_prefix, key_hash)"
+            " VALUES (?, ?, ?, ?)",
+            (
+                self.user_id, "test", raw_token[:12],
+                hashlib.sha256(raw_token.encode("utf-8")).hexdigest(),
+            ),
+        )
+        conn.commit()
+        conn.close()
+
+        response = self.client.delete(
+            "/api/v1/links/api206",
+            headers={"Authorization": f"Bearer {raw_token}"},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(os.path.exists(path))

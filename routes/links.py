@@ -380,19 +380,24 @@ def create():
     preview_title = data.get("preview_title", "").strip() or None
     preview_description = data.get("preview_description", "").strip() or None
     
+    uploaded_preview_path = None
     if "preview_image" in request.files:
         file = request.files["preview_image"]
         if file and file.filename:
             filename = file.filename
-            if '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS:
-                ext = filename.rsplit('.', 1)[1].lower()
-                clean_code = secure_filename(code) if code else "preview"
-                unique_filename = f"preview_{clean_code}_{int(datetime.now().timestamp())}.{ext}"
-                os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-                file_path = os.path.join(UPLOAD_FOLDER, unique_filename)
-                file.save(file_path)
-                preview_image = unique_filename
-    
+            if '.' not in filename or filename.rsplit('.', 1)[1].lower() not in ALLOWED_EXTENSIONS:
+                allowed = ", ".join(sorted(ALLOWED_EXTENSIONS))
+                flash(f"Invalid preview image type. Allowed types: {allowed}", "danger")
+                return redirect(url_for("main.index"))
+            ext = filename.rsplit('.', 1)[1].lower()
+            clean_code = secure_filename(code) if code else "preview"
+            unique_filename = f"preview_{clean_code}_{int(datetime.now().timestamp())}.{ext}"
+            upload_folder = current_app.config.get("UPLOAD_FOLDER") or UPLOAD_FOLDER
+            os.makedirs(upload_folder, exist_ok=True)
+            uploaded_preview_path = os.path.join(upload_folder, unique_filename)
+            file.save(uploaded_preview_path)
+            preview_image = unique_filename
+
     # Fallback to preview_image_url if no file was uploaded
     if not preview_image and data.get("preview_image_url"):
         cleaned_preview, preview_error = _clean_preview_image(data.get("preview_image_url"))
@@ -432,9 +437,13 @@ def create():
             ],
         )
     except sqlite3.IntegrityError as e:
+        if uploaded_preview_path and os.path.isfile(uploaded_preview_path):
+            os.remove(uploaded_preview_path)
         flash(f"Database Integrity Error: {str(e)}", "danger")
         return redirect(url_for("main.index"))
     except Exception as e:
+        if uploaded_preview_path and os.path.isfile(uploaded_preview_path):
+            os.remove(uploaded_preview_path)
         import traceback
         traceback.print_exc()
         flash(f"An unexpected error occurred: {str(e)}", "danger")
@@ -806,20 +815,23 @@ def redirect_link(code):
     suspicious = detect_suspicious(visits, now, ip_hash, ddos_rules)
     target_url = decide_target(link, behavior, per_session_count)
 
-    # Bot Detection - Filter out preview bots to prevent double counting
+    # Bot Detection - Filter out preview bots to prevent double counting.
+    # Explicit ?preview=1 requests are previews too: they must not log a
+    # visit, consume max_clicks, or advance link state (#206).
     is_bot = is_preview_bot(user_agent)
-    
+    is_preview = is_bot or request.args.get('preview') == '1'
+
     # DEBUG: Print to console to verify (will show in server logs)
-    if is_bot:
-        print(f"DEBUG: Bot detected! UA='{user_agent}' -> IGNORING visit.")
+    if is_preview:
+        print(f"DEBUG: Preview/bot detected! UA='{user_agent}' -> IGNORING visit.")
     else:
         print(f"DEBUG: Real User? UA='{user_agent}' -> LOGGING visit.")
 
-    if not is_bot and _link_is_paused(link):
+    if not is_preview and _link_is_paused(link):
         # Defensive: a paused link is blocked before this point, but never let
         # state evaluation rewrite a manual pause.
         new_state = link["state"]
-    elif not is_bot:
+    elif not is_preview:
         execute_db(
             """
             INSERT INTO visits
@@ -862,13 +874,13 @@ def redirect_link(code):
         return redirect(url_for("main.index"))
 
     # Return rich Open Graph preview for crawlers (WhatsApp, Telegram, Facebook, etc.) or preview mode
-    if is_bot or request.args.get('preview') == '1':
+    if is_preview:
         preview_img = link["preview_image"] if "preview_image" in link.keys() else None
         if preview_img:
             if preview_img.startswith("http://") or preview_img.startswith("https://"):
                 og_image = preview_img
             else:
-                og_image = url_for("static", filename="uploads/" + preview_img, _external=True)
+                og_image = url_for("ads.uploaded_file", filename=preview_img, _external=True)
         else:
             # Fallback to destination domain favicon
             try:
@@ -1342,7 +1354,9 @@ def bulk_delete_links():
     if error:
         return jsonify({"success": False, "message": error}), 400
 
-    owned_links = _fetch_owned_links(link_ids, g.user["id"], columns="id, code")
+    owned_links = _fetch_owned_links(
+        link_ids, g.user["id"], columns="id, code, preview_image"
+    )
     if not owned_links:
         return jsonify({
             "success": False,
@@ -1369,6 +1383,9 @@ def bulk_delete_links():
     except Exception:
         db.rollback()
         return jsonify({"success": False, "message": "Failed to delete selected links"}), 500
+
+    for preview_image in {row["preview_image"] for row in owned_links}:
+        _cleanup_unused_preview_image(preview_image)
 
     track_user_activity(
         g.user["id"],
@@ -1743,7 +1760,7 @@ def update_link():
         
         # Verify ownership
         link = query_db(
-            "SELECT user_id, code, primary_url, behavior_rule, password_hash FROM links WHERE id = ?",
+            "SELECT user_id, code, primary_url, behavior_rule, password_hash, preview_image FROM links WHERE id = ?",
             [link_id],
             one=True,
         )
@@ -1823,6 +1840,7 @@ def update_link():
                 update_fields.append(f"{column} = ?")
                 update_values.append(cleaned)
 
+        preview_image_changed = False
         if "preview_image" in data or "preview_image_url" in data:
             raw_image = data.get("preview_image") if "preview_image" in data else data.get("preview_image_url")
             cleaned, error = _clean_preview_image(raw_image)
@@ -1830,6 +1848,7 @@ def update_link():
                 return jsonify({"success": False, "message": error}), 400
             update_fields.append("preview_image = ?")
             update_values.append(cleaned)
+            preview_image_changed = cleaned != link["preview_image"]
 
         if "behavior_rule_id" in data:
             rule_id, error = _parse_optional_id(data.get("behavior_rule_id"), "behavior rule")
@@ -1878,7 +1897,10 @@ def update_link():
             f"UPDATE links SET {', '.join(update_fields)} WHERE id = ?",
             update_values
         )
-        
+
+        if preview_image_changed:
+            _cleanup_unused_preview_image(link["preview_image"])
+
         # Track activity
         from admin_panel import track_user_activity
         track_user_activity(g.user["id"], "update_link", f"Updated link ID {link_id}")

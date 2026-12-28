@@ -733,6 +733,7 @@ def update_link(code):
 
     updates = []
     values = []
+    replaced_preview_image = None
 
     app_hosts = get_request_app_hosts()
     for field in ("primary_url", "returning_url", "cta_url"):
@@ -835,6 +836,7 @@ def update_link(code):
             return problem_response(400, err_msg)
         updates.append("preview_image = ?")
         values.append(cleaned)
+        replaced_preview_image = row["preview_image"]
 
     if "expires_at" in data:
         created_ref = _parse_naive_utc(row["created_at"], utcnow())
@@ -878,6 +880,9 @@ def update_link(code):
         )
     except Exception:
         return problem_response(500, "Failed to update link")
+
+    if replaced_preview_image:
+        _cleanup_unused_preview_image(replaced_preview_image)
 
     updated = query_db(
         f"SELECT {_LINK_FIELDS} FROM links WHERE id = ?",
