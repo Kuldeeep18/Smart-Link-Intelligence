@@ -9,9 +9,6 @@ function exportToExcel() {
     // Trigger Excel download preserving active overview query filters
     const params = new URLSearchParams(window.location.search);
     const exportParams = new URLSearchParams();
-    // Trigger Excel download preserving active overview query filters
-    const params = new URLSearchParams(window.location.search);
-    const exportParams = new URLSearchParams();
 
     for (const key of ['q', 'state', 'behavior_rule']) {
         const value = params.get(key);
@@ -21,9 +18,6 @@ function exportToExcel() {
     }
 
     const qs = exportParams.toString();
-    window.location.href = qs
-        ? `/analytics-overview/export-excel?${qs}`
-        : '/analytics-overview/export-excel';
     window.location.href = qs
         ? `/analytics-overview/export-excel?${qs}`
         : '/analytics-overview/export-excel';
