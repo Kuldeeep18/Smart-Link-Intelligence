@@ -50,6 +50,19 @@ class ChatbotTests(unittest.TestCase):
         resp_downloads = self.bot.get_response("My downloads are slow")
         self.assertNotIn("monetization", resp_downloads.lower())
 
+    def test_punctuation_patterns_match_widget_quick_questions(self):
+        # Quick questions in chat_widget.html end with "?", so they must still match.
+        prompts = {
+            "What is Smart Link Intelligence?": "product_info",
+            "How does it work?": "how_it_works",
+            "What are the features?": "features",
+            "Is it free?": "pricing_free",
+            "Is it secure?": "security",
+        }
+        for prompt, tag in prompts.items():
+            responses = next(i["responses"] for i in self.bot.intents if i["tag"] == tag)
+            self.assertIn(self.bot.get_response(prompt), responses, msg=prompt)
+
     def test_free_plan_limits_match_config(self):
         resp = self.bot.get_response("how many links can I create on the free plan")
         self.assertIn("10", resp)
