@@ -268,7 +268,8 @@ class PasswordLinkGuardTests(unittest.TestCase):
 
         resp = self.client.post("/p/hotpass?direct=true", data={"password": PASSWORD}, headers=UA)
         self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp.headers["Location"], "https://example.com/returning")
+        # A brand-new session stays Curious despite 9 visits from other sessions (#202).
+        self.assertEqual(resp.headers["Location"], "https://example.com/primary")
 
         conn = sqlite3.connect(self.db_path)
         row = conn.execute(

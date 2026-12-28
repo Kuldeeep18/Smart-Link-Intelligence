@@ -778,8 +778,26 @@ def redirect_link(code):
     
     # Get behavior rule settings (separate from security profile)
     behavior_rule = _get_link_behavior_rule(link)
-    
-    behavior, per_session_count = classify_behavior(link["id"], sess_id, visits, now, dict(behavior_rule) if behavior_rule else None)
+    behavior_rule_dict = dict(behavior_rule) if behavior_rule else None
+    visitor_visit_limit = max(int((behavior_rule_dict or {}).get("interested_threshold") or 2), 20)
+    visitor_visits = query_db(
+        """
+        SELECT ts, session_id FROM visits
+        WHERE link_id = ? AND session_id = ?
+        ORDER BY ts DESC
+        LIMIT ?
+        """,
+        [link["id"], sess_id, visitor_visit_limit],
+    )
+
+    behavior, per_session_count = classify_behavior(
+        link["id"],
+        sess_id,
+        visitor_visits,
+        now,
+        behavior_rule_dict,
+        include_current=True,
+    )
     suspicious = detect_suspicious(visits, now, ip_hash, ddos_rules)
     target_url = decide_target(link, behavior, per_session_count)
 
@@ -1077,12 +1095,30 @@ def password_protected(code):
                 
                 # Get behavior rule settings: the link's own rule, else the owner's default
                 behavior_rule = _get_link_behavior_rule(link)
+                behavior_rule_dict = dict(behavior_rule) if behavior_rule else None
+                visitor_visit_limit = max(int((behavior_rule_dict or {}).get("interested_threshold") or 2), 20)
+                visitor_visits = query_db(
+                    """
+                    SELECT ts, session_id FROM visits
+                    WHERE link_id = ? AND session_id = ?
+                    ORDER BY ts DESC
+                    LIMIT ?
+                    """,
+                    [link["id"], sess_id, visitor_visit_limit],
+                )
 
                 from ddos_protection import DDoSProtection
                 ddos_protection = current_app.extensions.setdefault("ddos", DDoSProtection(DATABASE))
                 ddos_rules = ddos_protection.get_link_rules(link["id"])
 
-                behavior, per_session_count = classify_behavior(link["id"], sess_id, visits, now, dict(behavior_rule) if behavior_rule else None)
+                behavior, per_session_count = classify_behavior(
+                    link["id"],
+                    sess_id,
+                    visitor_visits,
+                    now,
+                    behavior_rule_dict,
+                    include_current=True,
+                )
                 suspicious = detect_suspicious(visits, now, ip_hash, ddos_rules)
                 target_url = decide_target(link, behavior, per_session_count)
                 

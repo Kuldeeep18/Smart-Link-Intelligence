@@ -182,9 +182,16 @@ def send_email(to_email, subject, html_content, mock_full_content=False):
         return False
 
 
-def classify_behavior(link_id: int, session_id: str, visits, now: datetime, behavior_rule=None) -> str:
-    """Classify user behavior based on custom or default rules"""
-    
+def classify_behavior(
+    link_id: int,
+    session_id: str,
+    visits,
+    now: datetime,
+    behavior_rule=None,
+    *,
+    include_current: bool = False,
+):
+    """Classify user behavior based on custom or default rules."""
     # Get behavior rule settings safely
     if behavior_rule:
         # Convert to dict if it's a sqlite3.Row object
@@ -198,10 +205,16 @@ def classify_behavior(link_id: int, session_id: str, visits, now: datetime, beha
         returning_window_hours = RETURNING_WINDOW_HOURS
         interested_threshold = 2
         engaged_threshold = MULTI_CLICK_THRESHOLD
-    
-    # Count recent visits within the custom window
-    recent = [datetime.fromisoformat(v["ts"]) for v in visits if (now - datetime.fromisoformat(v["ts"])) < timedelta(hours=returning_window_hours)]
-    
+
+    # Scope recent visits to this visitor whenever session_id is present on rows.
+    recent = []
+    for v in visits:
+        row_keys = v.keys() if hasattr(v, "keys") else ()
+        if "session_id" in row_keys and v["session_id"] != session_id:
+            continue
+        if (now - datetime.fromisoformat(v["ts"])) < timedelta(hours=returning_window_hours):
+            recent.append(v["ts"])
+
     # Count total visits for this session
     res = query_db(
         """
@@ -211,12 +224,13 @@ def classify_behavior(link_id: int, session_id: str, visits, now: datetime, beha
         [link_id, session_id],
         one=True,
     )
-    per_session = res["c"] if res else 0
+    per_session = (res["c"] if res else 0) + (1 if include_current else 0)
+    recent_count = len(recent) + (1 if include_current else 0)
 
     # Apply custom thresholds
     if per_session >= engaged_threshold:
         return "Highly engaged", per_session
-    if len(recent) >= interested_threshold:
+    if recent_count >= interested_threshold:
         return "Interested", per_session
     return "Curious", per_session
 
@@ -267,18 +281,7 @@ def detect_suspicious(visits, now: datetime, ip_hash: str = None, rules: dict = 
 
 
 def decide_target(link, behavior: str, session_count: int) -> str:
-    """Decide target URL based on behavior and rules"""
-    # Use dictionary syntax for sqlite3.Row
-    rule = (link["behavior_rule"] if link["behavior_rule"] else "standard").lower()
-    
-    if rule == "progression":
-        if session_count <= 1:
-            return link["primary_url"]
-        if session_count == 2:
-            return link["returning_url"]
-        return link["cta_url"]
-
-    # standard behavior-based routing
+    """Decide target URL based on classified behavior and rule thresholds."""
     if behavior == "Highly engaged":
         return link["cta_url"]
     if behavior == "Interested":

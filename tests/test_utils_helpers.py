@@ -266,6 +266,44 @@ class ClassifyBehaviorTests(unittest.TestCase):
         with patch.object(utils, "query_db", return_value=None):
             self.assertEqual(utils.classify_behavior(1, "s", [], self.NOW), ("Curious", 0))
 
+    def test_ignores_other_sessions_when_session_id_present(self):
+        mixed = [
+            {"ts": (self.NOW - timedelta(minutes=1)).isoformat(), "session_id": "other-1"},
+            {"ts": (self.NOW - timedelta(minutes=2)).isoformat(), "session_id": "other-2"},
+            {"ts": (self.NOW - timedelta(minutes=3)).isoformat(), "session_id": "sess"},
+        ]
+        self.assertEqual(self._classify(mixed, 1), ("Curious", 1))
+
+    def test_include_current_counts_pre_insert_visit(self):
+        with patch.object(utils, "query_db", return_value={"c": 0}):
+            self.assertEqual(utils.classify_behavior(1, "sess", [], self.NOW, include_current=True), ("Curious", 1))
+        with patch.object(utils, "query_db", return_value={"c": 1}):
+            self.assertEqual(
+                utils.classify_behavior(1, "sess", self._visits(1), self.NOW, include_current=True),
+                ("Interested", 2),
+            )
+            self.assertEqual(
+                utils.classify_behavior(1, "sess", self._visits(49), self.NOW, include_current=True),
+                ("Curious", 2),
+            )
+        with patch.object(utils, "query_db", return_value={"c": 2}):
+            self.assertEqual(
+                utils.classify_behavior(1, "sess", self._visits(1, 2), self.NOW, include_current=True),
+                ("Highly engaged", 3),
+            )
+
+    def test_decide_target_progression_follows_classified_behavior(self):
+        link = {
+            "behavior_rule": "progression",
+            "primary_url": "https://example.com/primary",
+            "returning_url": "https://example.com/returning",
+            "cta_url": "https://example.com/cta",
+        }
+        # Custom thresholds may leave session 2 Curious or session 3 Interested.
+        self.assertEqual(utils.decide_target(link, "Curious", 2), "https://example.com/primary")
+        self.assertEqual(utils.decide_target(link, "Interested", 3), "https://example.com/returning")
+        self.assertEqual(utils.decide_target(link, "Highly engaged", 5), "https://example.com/cta")
+
 
 class EscapeLikePatternTests(unittest.TestCase):
     def test_plain_text_is_wrapped(self):
