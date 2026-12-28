@@ -22,7 +22,7 @@ from routes.auth import auth_bp
 from routes.links import links_bp
 from routes.user import user_bp
 from routes.ads import ads_bp
-from utils import get_effective_tier
+from utils import check_links_health, get_effective_tier
 from routes.api import api_bp
 # Note: Analytics routes temporarily integrated into other modules due to file system issues
 
@@ -70,6 +70,48 @@ def create_app() -> Flask:
             raise click.ClickException(f"User {user_id} not found.")
         deleted_count = prune_expired_visits(user_id)
         click.echo(f"Deleted {deleted_count} expired visit(s).")
+
+    @app.cli.command("check-links")
+    @click.option(
+        "--user-id",
+        type=click.IntRange(min=1),
+        default=None,
+        help="Only check links owned by this user.",
+    )
+    @click.option(
+        "--link-id",
+        type=click.IntRange(min=1),
+        default=None,
+        help="Only check a single link by ID.",
+    )
+    @click.option(
+        "--timeout",
+        type=click.FloatRange(min=0.5, max=30.0),
+        default=5.0,
+        show_default=True,
+        help="Per-request HTTP timeout in seconds.",
+    )
+    def check_links_command(user_id, link_id, timeout):
+        """Probe destination URLs with SSRF safeguards and update link health status."""
+        if user_id is not None and query_db(
+            "SELECT id FROM users WHERE id = ?", [user_id], one=True
+        ) is None:
+            raise click.ClickException(f"User {user_id} not found.")
+        if link_id is not None and query_db(
+            "SELECT id FROM links WHERE id = ?", [link_id], one=True
+        ) is None:
+            raise click.ClickException(f"Link {link_id} not found.")
+        summary = check_links_health(
+            user_id=user_id,
+            link_id=link_id,
+            timeout=timeout,
+        )
+        click.echo(
+            f"Checked {summary['checked']} link(s): "
+            f"{summary['healthy']} healthy, "
+            f"{summary['broken']} broken, "
+            f"{summary['unreachable']} unreachable."
+        )
     
     # Ensure upload directory exists
     os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)

@@ -108,6 +108,9 @@ def ensure_db():
             ddos_detected_at TEXT,
             expires_at TEXT,
             max_clicks INTEGER,
+            health_status TEXT,
+            last_http_status INTEGER,
+            last_health_check_at TEXT,
             FOREIGN KEY(user_id) REFERENCES users(id),
             FOREIGN KEY(behavior_rule_id) REFERENCES behavior_rules(id)
         )
@@ -233,6 +236,11 @@ def ensure_db():
     # Manual pause flag (#61). Kept separately from "state" because visit-driven
     # state evaluation and DDoS recovery rewrite "state".
     ensure_column("links", "manually_paused", "manually_paused INTEGER DEFAULT 0")
+
+    # Destination link health monitoring columns (#212)
+    ensure_column("links", "health_status", "health_status TEXT")
+    ensure_column("links", "last_http_status", "last_http_status INTEGER")
+    ensure_column("links", "last_health_check_at", "last_health_check_at TEXT")
 
     # Ensure behavior_rules columns
     ensure_column("behavior_rules", "requests_per_ip_per_minute", "requests_per_ip_per_minute INTEGER DEFAULT 60")

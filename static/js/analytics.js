@@ -415,3 +415,64 @@ document.addEventListener('click', function (e) {
             btn.disabled = false;
         });
 });
+
+
+// Destination link health check buttons
+document.addEventListener('click', function (e) {
+    const btn = e.target.closest('.check-health-btn');
+
+    if (!btn) {
+        return;
+    }
+
+    e.preventDefault();
+
+    const linkId = btn.dataset.linkId;
+    const originalHtml = btn.innerHTML;
+
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner-border spinner-border-sm" aria-hidden="true"></span>';
+
+    fetch('/links/' + encodeURIComponent(linkId) + '/check-health', {
+        method: 'POST',
+        headers: {
+            'X-Requested-With': 'XMLHttpRequest'
+        }
+    })
+        .then(response => response.json().then(data => ({ ok: response.ok, data })))
+        .then(({ ok, data }) => {
+            if (ok && data.success) {
+                const badge = document.querySelector('[data-link-health-badge="' + linkId + '"]');
+                if (badge) {
+                    const status = data.health_status;
+                    const httpCode = data.last_http_status;
+                    badge.className = 'badge link-health-badge ';
+                    if (status === 'healthy') {
+                        badge.className += 'bg-success';
+                        badge.textContent = httpCode ? 'Healthy (' + httpCode + ')' : 'Healthy';
+                    } else if (status === 'broken') {
+                        badge.className += 'bg-danger';
+                        badge.textContent = httpCode ? 'Broken (' + httpCode + ')' : 'Broken';
+                    } else {
+                        badge.className += 'bg-warning text-dark';
+                        badge.textContent = 'Unreachable';
+                    }
+                    if (data.last_health_check_at) {
+                        badge.title = 'Last checked: ' + data.last_health_check_at + (httpCode ? ' (HTTP ' + httpCode + ')' : '');
+                    }
+                }
+                const level = data.health_status === 'healthy' ? 'success' : (data.health_status === 'broken' ? 'danger' : 'warning');
+                showAlert(level, data.message || 'Health check completed');
+            } else {
+                showAlert('danger', data.message || 'Could not check link health');
+            }
+        })
+        .catch(error => {
+            console.error('Error:', error);
+            showAlert('danger', 'An error occurred while checking link health');
+        })
+        .finally(() => {
+            btn.innerHTML = originalHtml;
+            btn.disabled = false;
+        });
+});

@@ -30,7 +30,8 @@ from utils import (
     classify_behavior, detect_suspicious, decide_target, evaluate_state,
     trust_score, attention_decay, country_to_continent, normalize_isp,
     sanitize_csv_cell, escape_like_pattern, get_effective_tier,
-    is_valid_http_url as _is_valid_http_url
+    is_valid_http_url as _is_valid_http_url,
+    validate_destination_url, get_request_app_hosts, check_link_health_by_id,
 )
 
 links_bp = Blueprint('links', __name__)
@@ -331,6 +332,22 @@ def create():
     if query_db("SELECT id FROM links WHERE code = ?", [code], one=True):
         flash("Code already exists, please choose another", "danger")
         return redirect(url_for("main.index"))
+
+    app_hosts = get_request_app_hosts()
+    for field_label, candidate_url in (
+        ("Primary URL", primary_url),
+        ("Returning URL", data.get("returning_url")),
+        ("CTA URL", data.get("cta_url")),
+    ):
+        if candidate_url:
+            is_safe, safety_error = validate_destination_url(
+                candidate_url,
+                link_code=code,
+                app_hosts=app_hosts,
+            )
+            if not is_safe:
+                flash(f"{field_label}: {safety_error}", "danger")
+                return redirect(url_for("main.index"))
 
     # Get behavior rule ID (optional)
     behavior_rule_id = data.get("behavior_rule_id")
@@ -1715,9 +1732,28 @@ def update_link():
         password = data.get("password")
         
         # Verify ownership
-        link = query_db("SELECT user_id, behavior_rule FROM links WHERE id = ?", [link_id], one=True)
+        link = query_db(
+            "SELECT user_id, code, primary_url, behavior_rule FROM links WHERE id = ?",
+            [link_id],
+            one=True,
+        )
         if not link or link["user_id"] != g.user["id"]:
             return jsonify({"success": False, "message": "Unauthorized"}), 403
+
+        app_hosts = get_request_app_hosts()
+        for field_label, candidate_url in (
+            ("Primary URL", primary_url),
+            ("Returning URL", returning_url),
+            ("CTA URL", cta_url),
+        ):
+            if candidate_url:
+                is_safe, safety_error = validate_destination_url(
+                    candidate_url,
+                    link_code=link["code"],
+                    app_hosts=app_hosts,
+                )
+                if not is_safe:
+                    return jsonify({"success": False, "message": f"{field_label}: {safety_error}"}), 400
 
         # Check Membership Limits for Behavior Rules
         user_dict = dict(g.user) if g.user else {}
@@ -1733,6 +1769,12 @@ def update_link():
         # Prepare update query
         update_fields = ["primary_url = ?", "returning_url = ?", "cta_url = ?"]
         update_values = [primary_url, returning_url, cta_url]
+        if primary_url != link["primary_url"]:
+            update_fields.extend([
+                "health_status = NULL",
+                "last_http_status = NULL",
+                "last_health_check_at = NULL",
+            ])
         
         # Update behavior rule if provided
         if behavior_rule:
@@ -2289,6 +2331,46 @@ def _safe_excel_cell(value):
     return html.escape(str(sanitize_csv_cell(text)), quote=True)
 
 
+@links_bp.route("/links/<int:link_id>/check-health", methods=["POST"])
+@login_required
+def check_link_health(link_id):
+    """Run an SSRF-checked destination health probe for an owned link."""
+    wants_json = (
+        request.headers.get("X-Requested-With") == "XMLHttpRequest"
+        or request.is_json
+        or request.accept_mimetypes.best == "application/json"
+    )
+    link = query_db(
+        "SELECT id, code, primary_url, user_id FROM links WHERE id = ?",
+        [link_id],
+        one=True,
+    )
+    if not link:
+        if wants_json:
+            return jsonify({"success": False, "message": "Link not found"}), 404
+        flash("Link not found", "danger")
+        return redirect(url_for("links.analytics_overview"))
+
+    if link["user_id"] != g.user["id"]:
+        if wants_json:
+            return jsonify({"success": False, "message": "Unauthorized"}), 403
+        flash("You do not have permission to check this link.", "danger")
+        return redirect(url_for("links.analytics_overview"))
+
+    result = check_link_health_by_id(link_id, app_hosts=get_request_app_hosts())
+    status = result["health_status"]
+    http_status = result["last_http_status"]
+    status_detail = f" (HTTP {http_status})" if http_status is not None else ""
+    message = f"Link '{link['code']}' is {status}{status_detail}."
+
+    if wants_json:
+        return jsonify({"success": True, "message": message, **result}), 200
+
+    category = "success" if status == "healthy" else ("danger" if status == "broken" else "warning")
+    flash(message, category)
+    return redirect(url_for("links.analytics_overview"))
+
+
 @links_bp.route("/analytics-overview")
 @login_required
 def analytics_overview():
@@ -2318,6 +2400,7 @@ def analytics_overview():
                   behavior_rule, state, created_at, preview_title,
                   preview_description, preview_image, behavior_rule_id,
                   expires_at, auto_disabled, max_clicks,
+                  health_status, last_http_status, last_health_check_at,
                   COALESCE(manually_paused, 0) AS manually_paused
            FROM links WHERE """
         + where + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",

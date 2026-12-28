@@ -178,6 +178,7 @@
               <th>Code</th>
               <th>Rule</th>
               <th>State</th>
+              <th>Health</th>
               <th>Experience</th>
               <th>Destinations</th>
               <th>Actions</th>
@@ -208,6 +209,29 @@
                   <i class="bi bi-pause-fill" aria-hidden="true"></i>Paused
                   {% else %}
                   {{ link.state }}
+                  {% endif %}
+                </span>
+              </td>
+              <td>
+                {% set health = link.health_status %}
+                <span
+                  class="badge link-health-badge
+                    {% if health == 'healthy' %}bg-success
+                    {% elif health == 'broken' %}bg-danger
+                    {% elif health == 'unreachable' %}bg-warning text-dark
+                    {% else %}bg-light text-muted border
+                    {% endif %}"
+                  data-link-health-badge="{{ link.id }}"
+                  title="{% if link.last_health_check_at %}Last checked: {{ link.last_health_check_at }}{% if link.last_http_status %} (HTTP {{ link.last_http_status }}){% endif %}{% else %}Not checked yet{% endif %}"
+                >
+                  {% if health == 'healthy' %}
+                  <i class="bi bi-heart-pulse-fill me-1" aria-hidden="true"></i>Healthy{% if link.last_http_status %} ({{ link.last_http_status }}){% endif %}
+                  {% elif health == 'broken' %}
+                  <i class="bi bi-exclamation-octagon-fill me-1" aria-hidden="true"></i>Broken{% if link.last_http_status %} ({{ link.last_http_status }}){% endif %}
+                  {% elif health == 'unreachable' %}
+                  <i class="bi bi-wifi-off me-1" aria-hidden="true"></i>Unreachable
+                  {% else %}
+                  Unchecked
                   {% endif %}
                 </span>
               </td>
@@ -265,6 +289,16 @@
                     target="_blank" rel="noopener noreferrer" title="Open Link">
                     <i class="bi bi-box-arrow-up-right"></i>
                   </a>
+                  <button
+                    type="button"
+                    class="btn btn-outline-primary check-health-btn"
+                    data-link-id="{{ link.id }}"
+                    data-link-code="{{ link.code }}"
+                    title="Check Destination Health"
+                    aria-label="Check destination health for {{ link.code }}"
+                  >
+                    <i class="bi bi-heart-pulse" aria-hidden="true"></i>
+                  </button>
 
                   {% set is_paused = link.manually_paused or link.state == 'Paused' %}
                   {% if is_paused or link.state != 'Inactive' %}

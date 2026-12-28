@@ -8,6 +8,7 @@ import ipaddress
 import logging
 import os
 import re
+import socket
 import string
 import threading
 import time
@@ -18,8 +19,8 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from collections import Counter, OrderedDict
 from email.message import EmailMessage
-from urllib.parse import urlparse
-from flask import request, session
+from urllib.parse import urljoin, urlparse
+from flask import has_request_context, request, session
 import config
 from database import query_db, execute_db
 from config import SUSPICIOUS_INTERVAL_SECONDS, MULTI_CLICK_THRESHOLD, RETURNING_WINDOW_HOURS
@@ -75,6 +76,374 @@ def is_valid_http_url(url) -> bool:
     except ValueError:
         return False
     return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
+_TRUTHY_ENV_VALUES = {"1", "true", "yes", "on"}
+_REDIRECT_STATUS_CODES = {301, 302, 303, 307, 308}
+_HEALTH_CHECK_USER_AGENT = "SmartLinkIntelligence-HealthCheck/1.0"
+
+
+def is_allow_private_link_targets() -> bool:
+    """Return True when ALLOW_PRIVATE_LINK_TARGETS enables loopback/private targets."""
+    raw = os.getenv("ALLOW_PRIVATE_LINK_TARGETS", "")
+    return raw.strip().lower() in _TRUTHY_ENV_VALUES
+
+
+def get_blocked_destination_domains() -> set[str]:
+    """Return the normalized set of blocked destination domains from BLOCKED_DESTINATION_DOMAINS."""
+    raw = os.getenv("BLOCKED_DESTINATION_DOMAINS", "")
+    domains = set()
+    for part in raw.split(","):
+        cleaned = part.strip().lower().strip(".")
+        if cleaned:
+            domains.add(cleaned)
+    return domains
+
+
+def _extract_host_only(raw_host: str) -> str:
+    """Extract normalized lowercase hostname (without port or trailing dot) from a host/URL."""
+    if not raw_host:
+        return ""
+    value = raw_host.strip()
+    if "://" in value:
+        parsed = urlparse(value)
+        host = parsed.hostname or ""
+    else:
+        parsed = urlparse(f"http://{value}")
+        host = parsed.hostname or ""
+    return host.rstrip(".").lower()
+
+
+def get_request_app_hosts() -> set[str]:
+    """Collect hostnames belonging to this application (current request + configured base URLs)."""
+    hosts = set()
+    if has_request_context():
+        req_host = _extract_host_only(request.host or "")
+        if req_host:
+            hosts.add(req_host)
+    for env_key in ("APP_BASE_URL", "PUBLIC_BASE_URL"):
+        env_val = os.getenv(env_key, "")
+        host = _extract_host_only(env_val)
+        if host:
+            hosts.add(host)
+    return hosts
+
+
+def _is_non_public_ip(ip_obj) -> bool:
+    """Return True if an IP address is loopback, private, link-local, metadata, or non-global."""
+    if isinstance(ip_obj, ipaddress.IPv6Address) and ip_obj.ipv4_mapped is not None:
+        ip_obj = ip_obj.ipv4_mapped
+    return (
+        not ip_obj.is_global
+        or ip_obj.is_private
+        or ip_obj.is_loopback
+        or ip_obj.is_link_local
+        or ip_obj.is_multicast
+        or ip_obj.is_reserved
+        or ip_obj.is_unspecified
+    )
+
+
+def _is_blocked_domain(hostname: str, blocked_domains: set[str]) -> bool:
+    """Return True if hostname matches any blocked domain or is a subdomain of one."""
+    host = hostname.rstrip(".").lower()
+    return any(host == domain or host.endswith(f".{domain}") for domain in blocked_domains)
+
+
+def _is_self_referential_short_url(parsed, *, link_code=None, app_hosts=None) -> bool:
+    """Return True if parsed URL targets this app's /r/* short-link routes or its own /r/<code>."""
+    path = parsed.path or ""
+    if not (path == "/r" or path.startswith("/r/")):
+        return False
+
+    hostname = (parsed.hostname or "").rstrip(".").lower()
+    normalized_hosts = {_extract_host_only(h) for h in (app_hosts or ()) if h}
+    normalized_hosts.discard("")
+
+    if hostname and hostname in normalized_hosts:
+        return True
+
+    if link_code and path.startswith("/r/"):
+        target_code = path[3:].split("/", 1)[0]
+        if target_code and target_code == str(link_code):
+            return True
+
+    return False
+
+
+def validate_destination_url(
+    url,
+    *,
+    link_code=None,
+    app_hosts=None,
+    resolve_dns: bool = True,
+    strict_dns: bool = False,
+) -> tuple[bool, str | None]:
+    """Validate a destination URL against SSRF, redirect loops, and domain blocklists.
+
+    Returns ``(True, None)`` when safe, or ``(False, error_message)`` when rejected.
+    """
+    if not is_valid_http_url(url):
+        return False, "Destination URL must be a valid http:// or https:// URL"
+
+    parsed = urlparse(url)
+    hostname = (parsed.hostname or "").rstrip(".").lower()
+    if not hostname:
+        return False, "Destination URL must include a valid hostname"
+
+    if _is_self_referential_short_url(parsed, link_code=link_code, app_hosts=app_hosts):
+        return False, "Destination URL cannot point to this application's short-link redirect route"
+
+    blocked_domains = get_blocked_destination_domains()
+    if blocked_domains and _is_blocked_domain(hostname, blocked_domains):
+        return False, f"Destination domain '{hostname}' is blocked"
+
+    if not is_allow_private_link_targets():
+        if (
+            hostname == "localhost"
+            or hostname.endswith(".localhost")
+            or hostname.endswith(".local")
+            or hostname.endswith(".internal")
+        ):
+            return False, "Destination URL cannot target localhost or internal hostnames"
+
+        try:
+            literal_ip = ipaddress.ip_address(hostname)
+        except ValueError:
+            literal_ip = None
+
+        if literal_ip is not None:
+            if _is_non_public_ip(literal_ip):
+                return False, "Destination URL cannot target loopback, private, or link-local IP addresses"
+        elif resolve_dns:
+            port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+            try:
+                addr_infos = socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)
+            except (socket.gaierror, OSError):
+                if strict_dns:
+                    return False, f"Could not resolve destination host '{hostname}'"
+            else:
+                for info in addr_infos:
+                    raw_ip = info[4][0].split("%", 1)[0]
+                    try:
+                        resolved_ip = ipaddress.ip_address(raw_ip)
+                    except ValueError:
+                        continue
+                    if _is_non_public_ip(resolved_ip):
+                        return (
+                            False,
+                            "Destination URL resolves to a loopback, private, or link-local IP address",
+                        )
+
+    return True, None
+
+
+def probe_destination_url(
+    url: str,
+    *,
+    timeout: float = 5.0,
+    max_redirects: int = 5,
+    app_hosts=None,
+    link_code=None,
+) -> dict:
+    """Probe a destination URL safely, validating the initial URL and every redirect hop.
+
+    Uses ``HEAD`` with a ``GET`` fallback on HTTP 405/501 and never follows
+    redirects to unsafe/private/blocked targets.
+    """
+    checked_at = utcnow().isoformat()
+    current_url = url
+    visited_urls = set()
+    headers = {"User-Agent": _HEALTH_CHECK_USER_AGENT}
+
+    for hop in range(max_redirects + 1):
+        is_safe, error_reason = validate_destination_url(
+            current_url,
+            link_code=link_code,
+            app_hosts=app_hosts,
+            resolve_dns=True,
+            strict_dns=True,
+        )
+        if not is_safe:
+            return {
+                "health_status": "unreachable",
+                "last_http_status": None,
+                "last_health_check_at": checked_at,
+                "error": error_reason,
+            }
+
+        if current_url in visited_urls:
+            return {
+                "health_status": "unreachable",
+                "last_http_status": None,
+                "last_health_check_at": checked_at,
+                "error": "Redirect loop detected",
+            }
+        visited_urls.add(current_url)
+
+        resp = None
+        try:
+            resp = requests.request(
+                "HEAD",
+                current_url,
+                allow_redirects=False,
+                timeout=timeout,
+                headers=headers,
+            )
+            if resp.status_code in (405, 501):
+                resp.close()
+                resp = requests.request(
+                    "GET",
+                    current_url,
+                    allow_redirects=False,
+                    timeout=timeout,
+                    headers=headers,
+                    stream=True,
+                )
+            status_code = resp.status_code
+            location = resp.headers.get("Location")
+        except requests.RequestException as exc:
+            return {
+                "health_status": "unreachable",
+                "last_http_status": None,
+                "last_health_check_at": checked_at,
+                "error": str(exc),
+            }
+        finally:
+            if resp is not None:
+                resp.close()
+
+        if status_code in _REDIRECT_STATUS_CODES and location:
+            if hop >= max_redirects:
+                return {
+                    "health_status": "unreachable",
+                    "last_http_status": status_code,
+                    "last_health_check_at": checked_at,
+                    "error": "Too many redirects",
+                }
+            current_url = urljoin(current_url, location.strip())
+            continue
+
+        if 200 <= status_code < 400:
+            return {
+                "health_status": "healthy",
+                "last_http_status": status_code,
+                "last_health_check_at": checked_at,
+                "error": None,
+            }
+
+        return {
+            "health_status": "broken",
+            "last_http_status": status_code,
+            "last_health_check_at": checked_at,
+            "error": f"HTTP {status_code}",
+        }
+
+    return {
+        "health_status": "unreachable",
+        "last_http_status": None,
+        "last_health_check_at": checked_at,
+        "error": "Too many redirects",
+    }
+
+
+def check_link_health_by_id(
+    link_id: int,
+    *,
+    timeout: float = 5.0,
+    max_redirects: int = 5,
+    app_hosts=None,
+) -> dict | None:
+    """Probe a single link's primary_url and persist its health metadata."""
+    link = query_db(
+        "SELECT id, code, primary_url, user_id FROM links WHERE id = ?",
+        [link_id],
+        one=True,
+    )
+    if not link:
+        return None
+
+    result = probe_destination_url(
+        link["primary_url"],
+        timeout=timeout,
+        max_redirects=max_redirects,
+        app_hosts=app_hosts,
+        link_code=link["code"],
+    )
+    execute_db(
+        """
+        UPDATE links
+        SET health_status = ?, last_http_status = ?, last_health_check_at = ?
+        WHERE id = ?
+        """,
+        [
+            result["health_status"],
+            result["last_http_status"],
+            result["last_health_check_at"],
+            link["id"],
+        ],
+    )
+    return {
+        "link_id": link["id"],
+        "code": link["code"],
+        **result,
+    }
+
+
+def check_links_health(
+    *,
+    user_id=None,
+    link_id=None,
+    timeout: float = 5.0,
+    max_redirects: int = 5,
+    app_hosts=None,
+) -> dict:
+    """Probe matching links and persist health_status, last_http_status, and last_health_check_at."""
+    clauses = []
+    params = []
+    if user_id is not None:
+        clauses.append("user_id = ?")
+        params.append(user_id)
+    if link_id is not None:
+        clauses.append("id = ?")
+        params.append(link_id)
+
+    where_sql = f" WHERE {' AND '.join(clauses)}" if clauses else ""
+    rows = query_db(
+        f"SELECT id, code, primary_url FROM links{where_sql} ORDER BY id ASC",
+        params,
+    )
+
+    counts = {"checked": 0, "healthy": 0, "broken": 0, "unreachable": 0}
+    results = []
+    for row in rows:
+        result = probe_destination_url(
+            row["primary_url"],
+            timeout=timeout,
+            max_redirects=max_redirects,
+            app_hosts=app_hosts,
+            link_code=row["code"],
+        )
+        execute_db(
+            """
+            UPDATE links
+            SET health_status = ?, last_http_status = ?, last_health_check_at = ?
+            WHERE id = ?
+            """,
+            [
+                result["health_status"],
+                result["last_http_status"],
+                result["last_health_check_at"],
+                row["id"],
+            ],
+        )
+        counts["checked"] += 1
+        status = result["health_status"]
+        if status in counts:
+            counts[status] += 1
+        results.append({"link_id": row["id"], "code": row["code"], **result})
+
+    return {**counts, "results": results}
 
 
 def is_valid_hex_color(color) -> bool:

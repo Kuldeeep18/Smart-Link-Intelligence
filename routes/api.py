@@ -30,7 +30,14 @@ from routes.links import (
     evaluate_state,
     parse_max_clicks,
 )
-from utils import generate_code, get_effective_tier, is_valid_http_url, utcnow
+from utils import (
+    generate_code,
+    get_effective_tier,
+    get_request_app_hosts,
+    is_valid_http_url,
+    utcnow,
+    validate_destination_url,
+)
 
 api_bp = Blueprint("api", __name__, url_prefix="/api/v1")
 
@@ -40,7 +47,8 @@ _LINK_FIELDS = (
     "id, code, primary_url, returning_url, cta_url, behavior_rule, "
     "behavior_rule_id, security_profile_id, password_hash, "
     "preview_title, preview_description, preview_image, "
-    "state, created_at, expires_at, max_clicks"
+    "state, created_at, expires_at, max_clicks, "
+    "health_status, last_http_status, last_health_check_at"
 )
 
 
@@ -68,6 +76,9 @@ def _serialize_link(row):
         "created_at": row["created_at"],
         "expires_at": row["expires_at"],
         "max_clicks": row["max_clicks"],
+        "health_status": row["health_status"],
+        "last_http_status": row["last_http_status"],
+        "last_health_check_at": row["last_health_check_at"],
     }
 
 
@@ -535,6 +546,20 @@ def create_link():
     else:
         code = generate_code()
 
+    app_hosts = get_request_app_hosts()
+    for field_name, candidate_url in (
+        ("primary_url", primary_url),
+        ("returning_url", returning_url),
+        ("cta_url", cta_url),
+    ):
+        is_safe, safety_error = validate_destination_url(
+            candidate_url,
+            link_code=code,
+            app_hosts=app_hosts,
+        )
+        if not is_safe:
+            return jsonify({"error": f"{field_name}: {safety_error}"}), 400
+
     now = utcnow()
     if "expires_at" in data:
         expires_at, err = _validate_expiry_for_tier(
@@ -789,12 +814,27 @@ def update_link(code):
     updates = []
     values = []
 
+    app_hosts = get_request_app_hosts()
     for field in ("primary_url", "returning_url", "cta_url"):
         if field in data:
             if not _is_valid_http_url(data[field]):
                 return jsonify({"error": f"{field} must be a valid http or https URL"}), 400
+            cleaned_url = data[field].strip()
+            is_safe, safety_error = validate_destination_url(
+                cleaned_url,
+                link_code=row["code"],
+                app_hosts=app_hosts,
+            )
+            if not is_safe:
+                return jsonify({"error": f"{field}: {safety_error}"}), 400
             updates.append(f"{field} = ?")
-            values.append(data[field].strip())
+            values.append(cleaned_url)
+            if field == "primary_url" and cleaned_url != row["primary_url"]:
+                updates.extend([
+                    "health_status = NULL",
+                    "last_http_status = NULL",
+                    "last_health_check_at = NULL",
+                ])
 
     target_rule = row["behavior_rule"] or "standard"
     if "behavior_rule" in data:
