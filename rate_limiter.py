@@ -30,6 +30,7 @@ DEFAULT_AUTH_RATE_LIMITS: dict[str, tuple[int, int]] = {
 }
 
 DEFAULT_MAX_KEYS = 10_000
+DEFAULT_API_RATE_LIMIT: tuple[int, int] = (60, 60)
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -316,3 +317,113 @@ def clear_auth_account(action: str, *identifiers: str | None) -> None:
     limiter = current_app.extensions.get("auth_limiter") if has_app_context() else None
     if limiter is not None:
         limiter.clear_account(action, *identifiers)
+
+
+class ApiKeyRateLimiter:
+    """Thread-safe, bounded sliding-window rate limiter keyed by API key ID.
+
+    Like ``AuthRateLimiter``, buckets live in per-process memory protected by a
+    ``threading.Lock``. Multi-worker deployments need a shared store (e.g. Redis)
+    for globally enforced quotas.
+    """
+
+    def __init__(
+        self,
+        max_requests: int | None = None,
+        window_seconds: int | None = None,
+        max_keys: int | None = None,
+        clock=None,
+    ):
+        default_max, default_window = DEFAULT_API_RATE_LIMIT
+        self._default_max = max_requests if max_requests is not None else default_max
+        self._default_window = window_seconds if window_seconds is not None else default_window
+        env_max_keys = _parse_positive_int(
+            os.environ.get("API_RATE_LIMIT_MAX_KEYS"), DEFAULT_MAX_KEYS
+        )
+        resolved_max_keys = max_keys if max_keys is not None else env_max_keys
+        self._max_keys = max(10, resolved_max_keys)
+        self._clock = clock or time.monotonic
+        self._lock = threading.Lock()
+        self._buckets: OrderedDict[int | str, deque[float]] = OrderedDict()
+
+    def _is_bypassed(self) -> bool:
+        if _env_bool("API_RATE_LIMIT_BYPASS", False):
+            return True
+        if not _env_bool("API_RATE_LIMIT_ENABLED", True):
+            return True
+        if has_app_context():
+            if current_app.config.get("API_RATE_LIMIT_BYPASS"):
+                return True
+            if current_app.config.get("API_RATE_LIMIT_ENABLED") is False:
+                return True
+        return False
+
+    def _get_rule(self) -> tuple[int, int]:
+        max_req = self._default_max
+        window_sec = self._default_window
+        if has_app_context():
+            cfg_max = current_app.config.get("API_RATE_LIMIT_MAX")
+            if cfg_max is not None:
+                max_req = _parse_positive_int(str(cfg_max), max_req)
+            cfg_win = current_app.config.get("API_RATE_LIMIT_WINDOW")
+            if cfg_win is not None:
+                window_sec = _parse_positive_int(str(cfg_win), window_sec)
+        max_req = _parse_positive_int(os.environ.get("API_RATE_LIMIT_MAX"), max_req)
+        window_sec = _parse_positive_int(os.environ.get("API_RATE_LIMIT_WINDOW"), window_sec)
+        return max_req, window_sec
+
+    def _enforce_memory_bound(self, now: float, window_sec: int) -> None:
+        if len(self._buckets) <= self._max_keys:
+            return
+        cutoff = now - window_sec
+        max_probe = min(len(self._buckets), 64)
+        expired_keys: list[int | str] = []
+        for idx, (key, dq) in enumerate(self._buckets.items()):
+            if idx >= max_probe:
+                break
+            if not dq or dq[-1] <= cutoff:
+                expired_keys.append(key)
+        for key in expired_keys:
+            self._buckets.pop(key, None)
+        while len(self._buckets) > self._max_keys:
+            self._buckets.popitem(last=False)
+
+    def check_and_record(self, key_id: int | str) -> tuple[bool, int, int, int]:
+        """Check and record one request for ``key_id``.
+
+        Returns ``(allowed, limit, remaining, retry_after_seconds)``.
+        Rejected requests are not recorded so the window resets cleanly.
+        """
+        max_requests, window_seconds = self._get_rule()
+        if self._is_bypassed() or max_requests <= 0 or window_seconds <= 0:
+            return True, max_requests, max_requests, 0
+
+        now = float(self._clock())
+        cutoff = now - window_seconds
+
+        with self._lock:
+            dq = self._buckets.get(key_id)
+            if dq is not None:
+                while dq and dq[0] <= cutoff:
+                    dq.popleft()
+                if not dq:
+                    self._buckets.pop(key_id, None)
+                    dq = None
+
+            if dq is not None and len(dq) >= max_requests:
+                retry_after = max(1, int(math.ceil(dq[0] + window_seconds - now)))
+                return False, max_requests, 0, retry_after
+
+            if dq is None:
+                dq = deque()
+                self._buckets[key_id] = dq
+            dq.append(now)
+            self._buckets.move_to_end(key_id)
+            remaining = max(0, max_requests - len(dq))
+            self._enforce_memory_bound(now, window_seconds)
+            return True, max_requests, remaining, 0
+
+    def reset(self) -> None:
+        """Clear all tracked API key rate-limit buckets."""
+        with self._lock:
+            self._buckets.clear()

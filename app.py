@@ -12,7 +12,7 @@ from flask import Flask, abort, current_app, g, jsonify, render_template, reques
 from config import ADMIN_SESSION_KEY, DATABASE, FLASK_CONFIG, USER_SESSION_KEY, validate_secret_key
 from database import ensure_db, close_db, prune_expired_visits, query_db
 from ddos_protection import DDoSProtection
-from rate_limiter import AuthRateLimiter
+from rate_limiter import ApiKeyRateLimiter, AuthRateLimiter
 
 # Import blueprints
 from admin_panel import admin_bp, ensure_admin_tables
@@ -78,9 +78,10 @@ def create_app() -> Flask:
     ensure_db()
     ensure_admin_tables()
     
-    # Initialize shared per-process DDoS Protection and auth rate limiter instances
+    # Initialize shared per-process DDoS Protection and rate limiter instances
     app.extensions["ddos"] = DDoSProtection(DATABASE)
     app.extensions["auth_limiter"] = AuthRateLimiter()
+    app.extensions["api_limiter"] = ApiKeyRateLimiter()
     
     # Register blueprints
     app.register_blueprint(admin_bp)

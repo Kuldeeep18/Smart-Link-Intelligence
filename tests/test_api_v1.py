@@ -4,6 +4,7 @@ import re
 import sqlite3
 import tempfile
 import unittest
+from datetime import timedelta
 
 if not hasattr(hashlib, "scrypt"):
     hashlib.scrypt = lambda password, *, salt, n, r, p, maxmem=0, dklen=64: hashlib.pbkdf2_hmac(
@@ -16,6 +17,8 @@ import admin_panel
 import app as app_module
 import config
 import database
+from rate_limiter import ApiKeyRateLimiter
+from utils import utcnow
 
 
 class ApiV1Tests(unittest.TestCase):
@@ -360,3 +363,529 @@ class ApiV1Tests(unittest.TestCase):
         ).fetchone()[0]
         conn.close()
         self.assertEqual(key_count, 5)
+
+    def _set_user_tier(self, user_id, tier, days_valid=30):
+        expires_at = (
+            (utcnow() + timedelta(days=days_valid)).isoformat()
+            if days_valid is not None
+            else None
+        )
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "UPDATE users SET membership_tier = ?, premium_expires_at = ? WHERE id = ?",
+            (tier, expires_at, user_id),
+        )
+        conn.commit()
+        conn.close()
+
+    def test_behavior_rules_password_preview_expiry_and_tier_gating(self):
+        alice_client = self.flask_app.test_client()
+        bob_client = self.flask_app.test_client()
+        alice_token, _ = self._create_key_via_settings(alice_client, self.alice_id, "Alice Tier")
+        bob_token, _ = self._create_key_via_settings(bob_client, self.bob_id, "Bob Tier")
+        alice_headers = {"Authorization": f"Bearer {alice_token}"}
+        bob_headers = {"Authorization": f"Bearer {bob_token}"}
+
+        # Seed owned rules and security profiles
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "INSERT INTO behavior_rules (user_id, rule_name, is_default) VALUES (?, ?, ?)",
+            (self.alice_id, "Alice Rule", 1),
+        )
+        alice_rule_id = conn.execute(
+            "SELECT id FROM behavior_rules WHERE rule_name = 'Alice Rule'"
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO behavior_rules (user_id, rule_name, is_default) VALUES (?, ?, ?)",
+            (self.bob_id, "Bob Rule", 1),
+        )
+        bob_rule_id = conn.execute(
+            "SELECT id FROM behavior_rules WHERE rule_name = 'Bob Rule'"
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO security_profiles (user_id, profile_name, is_default) VALUES (?, ?, ?)",
+            (self.alice_id, "Alice Strict", 1),
+        )
+        alice_profile_id = conn.execute(
+            "SELECT id FROM security_profiles WHERE profile_name = 'Alice Strict'"
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO security_profiles (user_id, profile_name, is_default) VALUES (?, ?, ?)",
+            (self.bob_id, "Bob Strict", 1),
+        )
+        bob_profile_id = conn.execute(
+            "SELECT id FROM security_profiles WHERE profile_name = 'Bob Strict'"
+        ).fetchone()[0]
+        conn.commit()
+        conn.close()
+
+        # Free user blocked from progression, password_protected, security_profile_id, and clearing/extending expiry
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={"primary_url": "https://example.com", "behavior_rule": "progression"},
+                headers=alice_headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={
+                    "primary_url": "https://example.com",
+                    "behavior_rule": "password_protected",
+                    "password": "pw",
+                },
+                headers=alice_headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={
+                    "primary_url": "https://example.com",
+                    "security_profile_id": alice_profile_id,
+                },
+                headers=alice_headers,
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={"primary_url": "https://example.com", "expires_at": None},
+                headers=alice_headers,
+            ).status_code,
+            403,
+        )
+        far_future = (utcnow() + timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={"primary_url": "https://example.com", "expires_at": far_future},
+                headers=alice_headers,
+            ).status_code,
+            403,
+        )
+        # Reserved code "bulk" rejected
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={"primary_url": "https://example.com", "code": "bulk"},
+                headers=alice_headers,
+            ).status_code,
+            400,
+        )
+        # Free user can set expires_at within 7 days (Z suffix tested for Python 3.10 compat)
+        within_week = (utcnow() + timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        free_exp = alice_client.post(
+            "/api/v1/links",
+            json={"primary_url": "https://example.com/soon", "expires_at": within_week},
+            headers=alice_headers,
+        )
+        self.assertEqual(free_exp.status_code, 201)
+        self.assertIsNotNone(free_exp.get_json()["link"]["expires_at"])
+
+        # Expired Elite Pro account falls back to free tier
+        self._set_user_tier(self.alice_id, "elite_pro", days_valid=-2)
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={"primary_url": "https://example.com", "behavior_rule": "progression"},
+                headers=alice_headers,
+            ).status_code,
+            403,
+        )
+
+        # Active Elite cannot assign security_profile_id
+        self._set_user_tier(self.alice_id, "elite", days_valid=30)
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={
+                    "primary_url": "https://example.com",
+                    "security_profile_id": alice_profile_id,
+                },
+                headers=alice_headers,
+            ).status_code,
+            403,
+        )
+
+        # Upgrade Alice to active Elite Pro
+        self._set_user_tier(self.alice_id, "elite_pro", days_valid=30)
+
+        # Cannot create password_protected without password, or pass password on standard
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={"primary_url": "https://example.com", "behavior_rule": "password_protected"},
+                headers=alice_headers,
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={
+                    "primary_url": "https://example.com",
+                    "behavior_rule": "standard",
+                    "password": "oops",
+                },
+                headers=alice_headers,
+            ).status_code,
+            400,
+        )
+        # Ownership checks on behavior_rule_id and security_profile_id
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={"primary_url": "https://example.com", "behavior_rule_id": bob_rule_id},
+                headers=alice_headers,
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={"primary_url": "https://example.com", "security_profile_id": bob_profile_id},
+                headers=alice_headers,
+            ).status_code,
+            400,
+        )
+        # Invalid preview_image rejected
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links",
+                json={
+                    "primary_url": "https://example.com",
+                    "preview_image": "javascript:alert(1)",
+                },
+                headers=alice_headers,
+            ).status_code,
+            400,
+        )
+
+        # Valid full-featured progression link
+        prog = alice_client.post(
+            "/api/v1/links",
+            json={
+                "primary_url": "https://example.com/p1",
+                "returning_url": "https://example.com/p2",
+                "cta_url": "https://example.com/cta",
+                "code": "prog_link",
+                "behavior_rule": "progression",
+                "behavior_rule_id": alice_rule_id,
+                "security_profile_id": alice_profile_id,
+                "expires_at": "2027-06-01T12:00:00Z",
+                "preview_title": "Launch Offer",
+                "preview_description": "Exclusive campaign preview",
+                "preview_image": "https://example.com/og.png",
+            },
+            headers=alice_headers,
+        )
+        self.assertEqual(prog.status_code, 201)
+        p_link = prog.get_json()["link"]
+        self.assertEqual(p_link["behavior_rule"], "progression")
+        self.assertEqual(p_link["behavior_rule_id"], alice_rule_id)
+        self.assertEqual(p_link["security_profile_id"], alice_profile_id)
+        self.assertEqual(p_link["preview_title"], "Launch Offer")
+        self.assertEqual(p_link["preview_description"], "Exclusive campaign preview")
+        self.assertEqual(p_link["preview_image"], "https://example.com/og.png")
+        self.assertFalse(p_link["password_protected"])
+        self.assertNotIn("password_hash", p_link)
+
+        # Switch to password_protected without password -> 400
+        self.assertEqual(
+            alice_client.patch(
+                "/api/v1/links/prog_link",
+                json={"behavior_rule": "password_protected"},
+                headers=alice_headers,
+            ).status_code,
+            400,
+        )
+        # Switch to password_protected with password -> 200
+        pw_patch = alice_client.patch(
+            "/api/v1/links/prog_link",
+            json={"behavior_rule": "password_protected", "password": "MySecretPassword!"},
+            headers=alice_headers,
+        )
+        self.assertEqual(pw_patch.status_code, 200)
+        self.assertTrue(pw_patch.get_json()["link"]["password_protected"])
+        self.assertNotIn("password_hash", pw_patch.get_json()["link"])
+
+        # Clear expiry, profile, and switch back to standard (must clear password_hash)
+        reset_patch = alice_client.patch(
+            "/api/v1/links/prog_link",
+            json={
+                "behavior_rule": "standard",
+                "expires_at": None,
+                "security_profile_id": None,
+                "behavior_rule_id": None,
+                "preview_title": "",
+            },
+            headers=alice_headers,
+        )
+        self.assertEqual(reset_patch.status_code, 200)
+        r_link = reset_patch.get_json()["link"]
+        self.assertEqual(r_link["behavior_rule"], "standard")
+        self.assertFalse(r_link["password_protected"])
+        self.assertIsNone(r_link["expires_at"])
+        self.assertIsNone(r_link["security_profile_id"])
+        self.assertIsNone(r_link["behavior_rule_id"])
+        self.assertIsNone(r_link["preview_title"])
+
+        conn = sqlite3.connect(self.db_path)
+        stored_hash = conn.execute(
+            "SELECT password_hash FROM links WHERE code = 'prog_link'"
+        ).fetchone()[0]
+        conn.close()
+        self.assertIsNone(stored_hash)
+
+        # Cross-user PATCH on rule/profile ownership fails
+        self.assertEqual(
+            alice_client.patch(
+                "/api/v1/links/prog_link",
+                json={"security_profile_id": bob_profile_id},
+                headers=alice_headers,
+            ).status_code,
+            400,
+        )
+        # Bob (free) cannot list security profiles; Alice (elite_pro) only sees hers
+        self.assertEqual(
+            bob_client.get("/api/v1/security-profiles", headers=bob_headers).status_code,
+            403,
+        )
+        alice_profiles = alice_client.get("/api/v1/security-profiles", headers=alice_headers)
+        self.assertEqual(alice_profiles.status_code, 200)
+        profile_names = [p["profile_name"] for p in alice_profiles.get_json()["security_profiles"]]
+        self.assertEqual(profile_names, ["Alice Strict"])
+
+        # Behavior rules strictly scoped to owner
+        alice_rules = alice_client.get("/api/v1/behavior-rules", headers=alice_headers)
+        self.assertEqual(alice_rules.status_code, 200)
+        self.assertEqual(
+            [r["rule_name"] for r in alice_rules.get_json()["behavior_rules"]],
+            ["Alice Rule"],
+        )
+
+    def test_filters_and_bulk_actions(self):
+        self._set_user_tier(self.alice_id, "elite_pro", days_valid=30)
+        alice_client = self.flask_app.test_client()
+        bob_client = self.flask_app.test_client()
+        alice_token, _ = self._create_key_via_settings(alice_client, self.alice_id, "Alice Bulk")
+        bob_token, _ = self._create_key_via_settings(bob_client, self.bob_id, "Bob Bulk")
+        alice_headers = {"Authorization": f"Bearer {alice_token}"}
+        bob_headers = {"Authorization": f"Bearer {bob_token}"}
+
+        l1 = alice_client.post(
+            "/api/v1/links",
+            json={"primary_url": "https://alpha.example.com/100%_deal", "code": "promo_1"},
+            headers=alice_headers,
+        ).get_json()["link"]
+        l2 = alice_client.post(
+            "/api/v1/links",
+            json={
+                "primary_url": "https://beta.example.com/funnel",
+                "code": "funnel_2",
+                "behavior_rule": "progression",
+            },
+            headers=alice_headers,
+        ).get_json()["link"]
+        bob_link = bob_client.post(
+            "/api/v1/links",
+            json={"primary_url": "https://bob.example.com/private", "code": "bob_only"},
+            headers=bob_headers,
+        ).get_json()["link"]
+
+        # Filter validation
+        self.assertEqual(
+            alice_client.get("/api/v1/links?state=Unknown", headers=alice_headers).status_code,
+            400,
+        )
+        self.assertEqual(
+            alice_client.get(
+                "/api/v1/links?behavior_rule=invalid", headers=alice_headers
+            ).status_code,
+            400,
+        )
+
+        # LIKE wildcard escaping: '100%_' matches only l1, not arbitrary strings
+        esc = alice_client.get("/api/v1/links?q=100%25_", headers=alice_headers)
+        self.assertEqual(esc.status_code, 200)
+        self.assertEqual([r["code"] for r in esc.get_json()["links"]], ["promo_1"])
+
+        # behavior_rule filter
+        prog_only = alice_client.get(
+            "/api/v1/links?behavior_rule=progression", headers=alice_headers
+        )
+        self.assertEqual([r["code"] for r in prog_only.get_json()["links"]], ["funnel_2"])
+
+        # Bulk validation errors
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links/bulk",
+                json={"action": "archive", "codes": ["promo_1"]},
+                headers=alice_headers,
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            alice_client.post(
+                "/api/v1/links/bulk",
+                json={"action": "pause", "link_ids": [l1["id"]], "codes": ["promo_1"]},
+                headers=alice_headers,
+            ).status_code,
+            400,
+        )
+
+        # Bulk targeting only Bob's link returns 404 and leaves Bob's link untouched
+        bob_target = alice_client.post(
+            "/api/v1/links/bulk",
+            json={"action": "pause", "codes": [bob_link["code"]]},
+            headers=alice_headers,
+        )
+        self.assertEqual(bob_target.status_code, 404)
+        self.assertEqual(
+            bob_client.get(f"/api/v1/links/{bob_link['code']}", headers=bob_headers)
+            .get_json()["link"]["state"],
+            "Active",
+        )
+
+        # Bulk pause by codes (skips Bob's link)
+        paused = alice_client.post(
+            "/api/v1/links/bulk",
+            json={"action": "pause", "codes": ["promo_1", "bob_only"]},
+            headers=alice_headers,
+        )
+        self.assertEqual(paused.status_code, 200)
+        p_data = paused.get_json()
+        self.assertEqual(p_data["updated_codes"], ["promo_1"])
+        self.assertEqual(p_data["skipped_codes"], ["bob_only"])
+
+        # State filter respects Paused vs Active
+        paused_list = alice_client.get("/api/v1/links?state=Paused", headers=alice_headers)
+        self.assertEqual([r["code"] for r in paused_list.get_json()["links"]], ["promo_1"])
+        active_list = alice_client.get("/api/v1/links?state=Active", headers=alice_headers)
+        self.assertEqual([r["code"] for r in active_list.get_json()["links"]], ["funnel_2"])
+
+        # Bulk resume skips auto_disabled; returns 409 when all matched links are auto_disabled
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("UPDATE links SET auto_disabled = 1 WHERE id = ?", (l1["id"],))
+        conn.execute(
+            "INSERT INTO visits (link_id, session_id, ip_hash, ts) VALUES (?, 's1', 'h1', '2026-12-24T00:00:00Z')",
+            (l2["id"],),
+        )
+        conn.execute(
+            "INSERT INTO ddos_events (link_id, event_type, severity, detected_at) VALUES (?, 'burst', 2, '2026-12-24T00:00:00Z')",
+            (l2["id"],),
+        )
+        conn.execute(
+            "INSERT INTO ad_impressions (link_id, user_id, ad_type, ad_position, revenue, timestamp) VALUES (?, ?, 'large', 1, 0.01, '2026-12-24T00:00:00Z')",
+            (l2["id"], self.alice_id),
+        )
+        conn.commit()
+        conn.close()
+
+        resume_blocked = alice_client.post(
+            "/api/v1/links/bulk",
+            json={"action": "resume", "link_ids": [l1["id"]]},
+            headers=alice_headers,
+        )
+        self.assertEqual(resume_blocked.status_code, 409)
+
+        # Clear auto_disabled and resume via link_ids
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("UPDATE links SET auto_disabled = 0 WHERE id = ?", (l1["id"],))
+        conn.commit()
+        conn.close()
+        resumed = alice_client.post(
+            "/api/v1/links/bulk",
+            json={"action": "resume", "link_ids": [l1["id"]]},
+            headers=alice_headers,
+        )
+        self.assertEqual(resumed.status_code, 200)
+        self.assertEqual(resumed.get_json()["updated_ids"], [l1["id"]])
+
+        # Bulk delete cleans up visits, ddos_events, ad_impressions
+        deleted = alice_client.post(
+            "/api/v1/links/bulk",
+            json={"action": "delete", "link_ids": [l1["id"], l2["id"], bob_link["id"]]},
+            headers=alice_headers,
+        )
+        self.assertEqual(deleted.status_code, 200)
+        self.assertEqual(deleted.get_json()["deleted_count"], 2)
+        self.assertEqual(deleted.get_json()["skipped_ids"], [bob_link["id"]])
+
+        conn = sqlite3.connect(self.db_path)
+        for tbl in ("visits", "ddos_events", "ad_impressions"):
+            count = conn.execute(
+                f"SELECT COUNT(*) FROM {tbl} WHERE link_id IN (?, ?)",
+                (l1["id"], l2["id"]),
+            ).fetchone()[0]
+            self.assertEqual(count, 0)
+        conn.close()
+
+    def test_per_api_key_rate_limiting_and_headers(self):
+        fake_now = [1000.0]
+        self.flask_app.extensions["api_limiter"] = ApiKeyRateLimiter(
+            max_requests=2,
+            window_seconds=60,
+            clock=lambda: fake_now[0],
+        )
+        alice_client = self.flask_app.test_client()
+        bob_client = self.flask_app.test_client()
+        alice_token, _ = self._create_key_via_settings(alice_client, self.alice_id, "Alice RL")
+        bob_token, _ = self._create_key_via_settings(bob_client, self.bob_id, "Bob RL")
+        alice_headers = {"Authorization": f"Bearer {alice_token}"}
+        bob_headers = {"Authorization": f"Bearer {bob_token}"}
+
+        r1 = alice_client.get("/api/v1/links", headers=alice_headers)
+        self.assertEqual(r1.status_code, 200)
+        self.assertEqual(r1.headers.get("X-RateLimit-Limit"), "2")
+        self.assertEqual(r1.headers.get("X-RateLimit-Remaining"), "1")
+
+        r2 = alice_client.get("/api/v1/links", headers=alice_headers)
+        self.assertEqual(r2.status_code, 200)
+        self.assertEqual(r2.headers.get("X-RateLimit-Remaining"), "0")
+
+        r3 = alice_client.get("/api/v1/links", headers=alice_headers)
+        self.assertEqual(r3.status_code, 429)
+        self.assertEqual(r3.headers.get("X-RateLimit-Limit"), "2")
+        self.assertEqual(r3.headers.get("X-RateLimit-Remaining"), "0")
+        self.assertEqual(r3.headers.get("Retry-After"), "60")
+        self.assertIn("retry_after", r3.get_json())
+
+        # Bob has an independent API key quota
+        bob_resp = bob_client.get("/api/v1/links", headers=bob_headers)
+        self.assertEqual(bob_resp.status_code, 200)
+        self.assertEqual(bob_resp.headers.get("X-RateLimit-Remaining"), "1")
+
+        # Advancing past sliding window restores Alice's quota
+        fake_now[0] += 60.1
+        r4 = alice_client.get("/api/v1/links", headers=alice_headers)
+        self.assertEqual(r4.status_code, 200)
+        self.assertEqual(r4.headers.get("X-RateLimit-Remaining"), "1")
+
+    def test_openapi_schema_and_documentation(self):
+        spec_resp = self.client.get("/api/v1/openapi.json")
+        self.assertEqual(spec_resp.status_code, 200)
+        spec = spec_resp.get_json()
+        self.assertTrue(spec["openapi"].startswith("3."))
+        self.assertIn("bearerAuth", spec["components"]["securitySchemes"])
+        for path in (
+            "/links",
+            "/links/bulk",
+            "/links/{code}",
+            "/links/{code}/stats",
+            "/behavior-rules",
+            "/security-profiles",
+            "/openapi.json",
+        ):
+            self.assertIn(path, spec["paths"])
+
+        doc_resp = self.client.get("/documentation")
+        self.assertEqual(doc_resp.status_code, 200)
+        doc_html = doc_resp.data.decode("utf-8")
+        self.assertIn('id="api-v1"', doc_html)
+        self.assertIn("/api/v1/openapi.json", doc_html)

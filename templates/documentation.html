@@ -46,6 +46,9 @@
                     <a href="#visitor-experience" class="list-group-item list-group-item-action">
                         <i class="bi bi-eye me-2"></i>Visitor Experience
                     </a>
+                    <a href="#api-v1" class="list-group-item list-group-item-action">
+                        <i class="bi bi-code-slash me-2"></i>REST API v1
+                    </a>
                 </div>
             </div>
         </div>
@@ -900,6 +903,122 @@
                     <li>Fast loading (< 1 second)</li>
                     <li>Non-intrusive with skip available</li>
                 </ul>
+            </section>
+
+            <!-- REST API v1 -->
+            <section id="api-v1" class="doc-section">
+                <h2><i class="bi bi-code-slash me-2"></i>REST API v1</h2>
+                <p>Manage smart links, behavior rules, security profiles, bulk operations, and analytics programmatically using Bearer-authenticated JSON endpoints.</p>
+
+                <div class="info-box">
+                    <h5><i class="bi bi-key me-2"></i>Authentication</h5>
+                    <p class="mb-0">Generate an API key from <strong>Settings &rarr; REST API v1 Keys</strong> and send it on every authenticated request as <code>Authorization: Bearer sli_...</code>. Keys are stored as SHA-256 hashes and shown only once at creation. The OpenAPI 3.0 specification is served at <code>GET /api/v1/openapi.json</code>.</p>
+                </div>
+
+                <h3>Rate Limiting</h3>
+                <p>Authenticated requests are subject to a per-API-key sliding-window rate limit (default: <code>60</code> requests per <code>60</code> seconds, configurable via <code>API_RATE_LIMIT_MAX</code> and <code>API_RATE_LIMIT_WINDOW</code>). Responses include:</p>
+                <ul>
+                    <li><code>X-RateLimit-Limit</code> &mdash; Maximum requests allowed in the current window</li>
+                    <li><code>X-RateLimit-Remaining</code> &mdash; Remaining requests in the current window</li>
+                    <li><code>Retry-After</code> &mdash; Returned on HTTP <code>429 Too Many Requests</code> with seconds to wait</li>
+                </ul>
+
+                <h3>Endpoints</h3>
+                <div class="table-responsive">
+                    <table class="table table-bordered table-hover">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Method</th>
+                                <th>Endpoint</th>
+                                <th>Description</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><span class="badge bg-success">GET</span></td>
+                                <td><code>/api/v1/links</code></td>
+                                <td>List owned links with pagination (<code>page</code>, <code>per_page</code>) and filters (<code>q</code>, <code>state</code>, <code>behavior_rule</code>).</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge bg-primary">POST</span></td>
+                                <td><code>/api/v1/links</code></td>
+                                <td>Create a link supporting <code>standard</code>, <code>progression</code>, and <code>password_protected</code> rules, <code>behavior_rule_id</code>, <code>security_profile_id</code>, <code>expires_at</code>, <code>max_clicks</code>, and Open Graph preview fields (<code>preview_title</code>, <code>preview_description</code>, <code>preview_image</code>).</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge bg-success">GET</span></td>
+                                <td><code>/api/v1/links/&lt;code&gt;</code></td>
+                                <td>Retrieve details for a single owned link.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge bg-warning text-dark">PATCH</span></td>
+                                <td><code>/api/v1/links/&lt;code&gt;</code></td>
+                                <td>Update URLs, behavior rule, password, assigned rule/profile, preview metadata, <code>expires_at</code>, <code>max_clicks</code>, or <code>state</code> (<code>Active</code> / <code>Paused</code>).</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge bg-danger">DELETE</span></td>
+                                <td><code>/api/v1/links/&lt;code&gt;</code></td>
+                                <td>Delete an owned link and clean up its visits, DDoS events, and ad impressions.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge bg-success">GET</span></td>
+                                <td><code>/api/v1/links/&lt;code&gt;/stats</code></td>
+                                <td>Fetch total clicks, unique visitors, suspicious clicks, top countries, and top devices.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge bg-primary">POST</span></td>
+                                <td><code>/api/v1/links/bulk</code></td>
+                                <td>Bulk <code>pause</code>, <code>resume</code>, or <code>delete</code> owned links by <code>link_ids</code> or <code>codes</code>.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge bg-success">GET</span></td>
+                                <td><code>/api/v1/behavior-rules</code></td>
+                                <td>List custom behavior rules owned by the authenticated user.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge bg-success">GET</span></td>
+                                <td><code>/api/v1/security-profiles</code></td>
+                                <td>List DDoS security profiles owned by the authenticated Elite Pro user.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge bg-success">GET</span></td>
+                                <td><code>/api/v1/openapi.json</code></td>
+                                <td>Retrieve the machine-readable OpenAPI 3.0.3 schema (no auth required).</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+
+                <h3>Tier Gating Notes</h3>
+                <ul>
+                    <li><code>progression</code> and <code>password_protected</code> links require an active <strong>Elite</strong> or <strong>Elite Pro</strong> plan.</li>
+                    <li><code>security_profile_id</code> assignment and <code>GET /api/v1/security-profiles</code> require an active <strong>Elite Pro</strong> plan.</li>
+                    <li>Free-plan links cannot remove <code>expires_at</code> or set an expiration beyond 7 days from creation.</li>
+                </ul>
+
+                <h3>Example Requests</h3>
+                <pre class="bg-dark text-light p-3 rounded"><code># Create a branded password-protected link (Elite / Elite Pro)
+curl -X POST https://your-host/api/v1/links \
+  -H "Authorization: Bearer sli_your_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "primary_url": "https://example.com/private",
+    "behavior_rule": "password_protected",
+    "password": "secret-passphrase",
+    "expires_at": "2027-01-31T23:59:59Z",
+    "preview_title": "Private Resource",
+    "preview_description": "Enter password to continue",
+    "preview_image": "https://example.com/og.png"
+  }'
+
+# Filter links by search term, state, and behavior rule
+curl "https://your-host/api/v1/links?q=example&amp;state=Paused&amp;behavior_rule=progression" \
+  -H "Authorization: Bearer sli_your_api_key"
+
+# Bulk pause links by code
+curl -X POST https://your-host/api/v1/links/bulk \
+  -H "Authorization: Bearer sli_your_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{"action": "pause", "codes": ["launch_1", "launch_2"]}'</code></pre>
             </section>
 
             <!-- Best Practices -->
