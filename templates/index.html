@@ -466,7 +466,7 @@
               <button class="btn btn-primary btn-lg px-4" type="submit">
                 <i class="bi bi-plus-circle me-2"></i>Create Smart Link
               </button>
-              <button class="btn btn-outline-secondary btn-lg px-4" type="reset" onclick="resetForm()">
+              <button class="btn btn-outline-secondary btn-lg px-4" id="resetLinkCreateBtn" type="reset">
                 <i class="bi bi-arrow-clockwise me-2"></i>Reset Form
               </button>
             </div>
@@ -871,10 +871,8 @@
     }
   }
 
-  function resetForm() {
+  window.resetLinkLivePreviews = function () {
     customUploadedImage = null;
-    const form = document.getElementById('linkCreateForm');
-    if (form) form.reset();
     setTimeout(() => {
       updateBehaviorLivePreview();
       updateLinkLivePreview();

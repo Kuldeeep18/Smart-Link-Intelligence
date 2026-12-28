@@ -87,69 +87,6 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     };
 
-    // Toggle form fields based on behavior rule selection
-    window.toggleFormFields = function () {
-        const behaviorRule = document.getElementById('behaviorRule');
-        const progressiveFields = document.getElementById('progressiveFields');
-        const standardInfo = document.getElementById('standardInfo');
-        const progressionInfo = document.getElementById('progressionInfo');
-
-        if (!behaviorRule || !progressiveFields) {
-            return;
-        }
-
-        if (behaviorRule.value === 'progression') {
-            progressiveFields.style.display = 'block';
-            if (standardInfo) standardInfo.style.display = 'none';
-            if (progressionInfo) progressionInfo.style.display = 'block';
-
-            // Make returning_url and cta_url required for progression
-            const returningUrl = document.querySelector('input[name="returning_url"]');
-            const ctaUrl = document.querySelector('input[name="cta_url"]');
-            if (returningUrl) returningUrl.required = true;
-            if (ctaUrl) ctaUrl.required = true;
-        } else {
-            progressiveFields.style.display = 'none';
-            if (standardInfo) standardInfo.style.display = 'block';
-            if (progressionInfo) progressionInfo.style.display = 'none';
-
-            // Remove required attribute for standard redirect
-            const returningUrl = document.querySelector('input[name="returning_url"]');
-            const ctaUrl = document.querySelector('input[name="cta_url"]');
-            if (returningUrl) returningUrl.required = false;
-            if (ctaUrl) ctaUrl.required = false;
-        }
-    };
-
-    // Reset form function
-    window.resetForm = function () {
-        const form = document.getElementById('linkCreateForm');
-        if (form) {
-            form.reset();
-            const progressiveFields = document.getElementById('progressiveFields');
-            const standardInfo = document.getElementById('standardInfo');
-            const progressionInfo = document.getElementById('progressionInfo');
-
-            if (progressiveFields) progressiveFields.style.display = 'none';
-            if (standardInfo) standardInfo.style.display = 'block';
-            if (progressionInfo) progressionInfo.style.display = 'none';
-
-            // Remove required attributes
-            const returningUrl = document.querySelector('input[name="returning_url"]');
-            const ctaUrl = document.querySelector('input[name="cta_url"]');
-            if (returningUrl) returningUrl.required = false;
-            if (ctaUrl) ctaUrl.required = false;
-
-            // Remove validation classes
-            form.classList.remove('was-validated');
-        }
-    };
-
-    // Initialize form state
-    if (window.toggleFormFields) {
-        window.toggleFormFields();
-    }
-
     // Chart.js default configuration
     Chart.defaults.font.family = "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
     Chart.defaults.color = '#6b7280';
