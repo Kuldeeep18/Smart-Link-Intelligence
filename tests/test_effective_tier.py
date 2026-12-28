@@ -1,5 +1,6 @@
 
 import pytest
+from utils import utcnow
 from datetime import datetime, timedelta, timezone
 
 from utils import get_effective_tier
@@ -47,14 +48,14 @@ def test_missing_expiry():
 
 
 def test_naive_future_expiry():
-    expiry = (datetime.utcnow() + timedelta(days=10)).isoformat()
+    expiry = (utcnow() + timedelta(days=10)).isoformat()
     user = create_user("elite", expiry)
 
     assert get_effective_tier(user) == "elite"
 
 
 def test_naive_expired_timestamp():
-    expiry = (datetime.utcnow() - timedelta(days=1)).isoformat()
+    expiry = (utcnow() - timedelta(days=1)).isoformat()
     user = create_user("elite_pro", expiry)
 
     assert get_effective_tier(user) == "free"

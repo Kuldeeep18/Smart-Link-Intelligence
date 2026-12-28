@@ -105,8 +105,8 @@ def validate_password_strength(password: str) -> list[str]:
 
 
 def utcnow() -> datetime:
-    """Get current UTC datetime"""
-    return datetime.utcnow()
+    """Get current naive UTC datetime."""
+    return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
 def hash_value(value: str) -> str:

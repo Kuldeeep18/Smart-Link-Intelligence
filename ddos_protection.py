@@ -11,7 +11,7 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 from functools import wraps
 from database import query_db, execute_db
 from config import DATABASE, MEMBERSHIP_TIERS
-from utils import hash_value, _env_int, get_effective_tier
+from utils import hash_value, _env_int, get_effective_tier, utcnow
 
 # Create Blueprint for DDoS protection routes
 ddos_bp = Blueprint('ddos', __name__, url_prefix='/ddos-protection')
@@ -163,7 +163,7 @@ class DDoSProtection:
         )
         self._max_cache_keys = max(1, int(resolved_max))
         self._cleanup_interval = timedelta(seconds=max(1, int(cleanup_interval_seconds)))
-        self._last_cleanup = datetime.utcnow()
+        self._last_cleanup = utcnow()
         self.request_cache = OrderedDict()
         self._cache_lock = threading.Lock()
         
@@ -198,7 +198,7 @@ class DDoSProtection:
         
     def check_rate_limit(self, ip_address, link_id=None):
         """Check if request should be rate limited"""
-        now = datetime.utcnow()
+        now = utcnow()
         
         # Get rules for this link
         rules = self.get_link_rules(link_id)
@@ -309,7 +309,7 @@ class DDoSProtection:
                 UPDATE links 
                 SET protection_level = ?, auto_disabled = 1, ddos_detected_at = ?
                 WHERE id = ?
-            """, [protection_level, datetime.utcnow().isoformat(), link_id])
+            """, [protection_level, utcnow().isoformat(), link_id])
             
             self._log_ddos_event(link_id, 'link_disabled', 5)
             return 'link_disabled'
@@ -320,7 +320,7 @@ class DDoSProtection:
                 UPDATE links 
                 SET protection_level = ?, ddos_detected_at = ?
                 WHERE id = ?
-            """, [protection_level, datetime.utcnow().isoformat(), link_id])
+            """, [protection_level, utcnow().isoformat(), link_id])
             
             self._log_ddos_event(link_id, 'temporary_disable', 4)
             return 'temporary_disabled'
@@ -354,7 +354,7 @@ class DDoSProtection:
             # Check if temporary disable has expired
             if link['ddos_detected_at']:
                 detected_time = datetime.fromisoformat(link['ddos_detected_at'])
-                if datetime.utcnow() - detected_time > timedelta(hours=1):
+                if utcnow() - detected_time > timedelta(hours=1):
                     # Reset protection level
                     self._reset_protection(link_id)
                     return False, 'normal'
@@ -384,7 +384,7 @@ class DDoSProtection:
             (link_id, event_type, severity, ip_address, detected_at, protection_level)
             VALUES (?, ?, ?, ?, ?, ?)
         """, [link_id, event_type, severity, ip_address, 
-              datetime.utcnow().isoformat(), severity])
+              utcnow().isoformat(), severity])
     
     def _reset_protection(self, link_id):
         """Reset protection level for a link"""
@@ -501,7 +501,7 @@ def recover_link(link_id):
         (link_id, event_type, severity, detected_at, protection_level)
         VALUES (?, ?, ?, ?, ?)
         """,
-        [link_id, 'manual_recovery', 1, datetime.utcnow().isoformat(), 0]
+        [link_id, 'manual_recovery', 1, utcnow().isoformat(), 0]
     )
     
     track_user_activity(g.user["id"], "recover_link", f"Manually recovered link: {link['code']}")

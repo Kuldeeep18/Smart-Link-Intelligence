@@ -22,6 +22,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from config import ADMIN_SESSION_KEY, DATABASE
 from database import prune_expired_visits
 from utils import (
+    utcnow,
     escape_like_pattern,
     is_valid_hex_color,
     is_valid_http_url,
@@ -452,7 +453,7 @@ def live_stats():
         return jsonify({
             'success': True,
             'stats': stats,
-            'timestamp': datetime.utcnow().isoformat()
+            'timestamp': utcnow().isoformat()
         })
     except Exception as e:
         return jsonify({
@@ -713,7 +714,7 @@ def toggle_user_premium(user_id):
             new_tier = 'elite'
             
         # Set premium expiry to 30 days from now
-        expires_at = (datetime.utcnow() + timedelta(days=30)).isoformat()
+        expires_at = (utcnow() + timedelta(days=30)).isoformat()
     
     execute_db("""
         UPDATE users 
@@ -1172,7 +1173,7 @@ def analytics():
     """Advanced analytics dashboard"""
     # Date range filter
     days = _parse_positive_int(request.args.get('days', 30), 30)
-    start_date = datetime.utcnow() - timedelta(days=days)
+    start_date = utcnow() - timedelta(days=days)
     
     # Revenue analytics
     revenue_by_day = query_db("""

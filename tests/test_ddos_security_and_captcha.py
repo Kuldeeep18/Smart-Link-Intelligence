@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from utils import utcnow
 from datetime import datetime, timedelta
 from unittest.mock import patch
 
@@ -138,7 +139,7 @@ class DDoSSecurityAndCaptchaTests(unittest.TestCase):
             self.assertNotIn("bypass", reason)
 
     def test_python_requests_does_not_bypass_detect_suspicious(self):
-        now = datetime.utcnow()
+        now = utcnow()
         visits = [
             {"ts": now.isoformat(), "ip_hash": "h1"},
             {"ts": (now - timedelta(milliseconds=10)).isoformat(), "ip_hash": "h1"},

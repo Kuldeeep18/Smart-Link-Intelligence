@@ -3,6 +3,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from utils import utcnow
 from datetime import datetime, timedelta
 
 if not hasattr(hashlib, "scrypt"):
@@ -61,7 +62,7 @@ class AnalyticsTrendsTests(unittest.TestCase):
         self.assertEqual(_compute_week_trend(2, 2)["label"], "0%")
 
     def test_analytics_shows_default_rule_and_no_prior_week_data(self):
-        now = datetime.utcnow()
+        now = utcnow()
         conn = sqlite3.connect(self.db_path)
         conn.execute(
             "INSERT INTO visits (link_id, session_id, ip_hash, ts, browser, isp, is_suspicious) VALUES (?, ?, ?, ?, 'Chrome', 'ISP', 0)",
@@ -79,7 +80,7 @@ class AnalyticsTrendsTests(unittest.TestCase):
         self.assertNotIn(b"+8%", resp.data)
 
     def test_analytics_computes_real_week_over_week_deltas(self):
-        now = datetime.utcnow()
+        now = utcnow()
         conn = sqlite3.connect(self.db_path)
         # Prior week: 2 clicks, 1 unique visitor
         for idx in range(2):

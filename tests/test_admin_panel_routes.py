@@ -5,6 +5,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from utils import utcnow
 from datetime import datetime
 
 from werkzeug.security import generate_password_hash
@@ -296,7 +297,7 @@ class UserManagementTests(AdminTestCase):
         self.assertEqual(self.toggle(json={"tier": "elite_pro"}).status_code, 200)
         premium, tier, expires = self.user_state()
         self.assertEqual((premium, tier), (1, "elite_pro"))
-        self.assertGreater(datetime.fromisoformat(expires), datetime.utcnow())
+        self.assertGreater(datetime.fromisoformat(expires), utcnow())
 
         self.toggle(json={"tier": None})
         self.assertEqual(self.user_state(), (0, "free", None))

@@ -21,14 +21,6 @@ import database
 FIXED_NOW = datetime(2026, 1, 15, 12, 0, 0)
 
 
-class _FixedDateTime(datetime):
-    """Keep analytics date windows deterministic across test runs."""
-
-    @classmethod
-    def utcnow(cls):
-        return FIXED_NOW
-
-
 def _extract_js_arrays(html):
     """Return top-level JavaScript array literals assigned to variables."""
     arrays = {}
@@ -205,7 +197,7 @@ class AdminAnalyticsChartTests(unittest.TestCase):
         )
 
     def _analytics_response(self, query=""):
-        with patch.object(admin_panel, "datetime", _FixedDateTime):
+        with patch.object(admin_panel, "utcnow", return_value=FIXED_NOW):
             return self.client.get(f"/admin/analytics{query}")
 
     def test_revenue_chart_payload_is_ordered_oldest_to_newest(self):
