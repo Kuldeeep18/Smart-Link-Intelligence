@@ -145,8 +145,24 @@
                 <div class="card-body">
                     <p class="card-text">{{ feedback.message }}</p>
 
+                    {% if feedback.admin_response %}
+                        <div class="response-form mb-3">
+                            <h6>Admin Response</h6>
+                            <p class="mb-1 text-break" style="white-space: pre-wrap;">{{ feedback.admin_response }}</p>
+                            {% if feedback.responded_at %}
+                                <small class="text-muted">{{ feedback.responded_by or 'Admin' }} • {{ feedback.responded_at[:19] }}</small>
+                            {% endif %}
+                        </div>
+                    {% endif %}
+
                     <!-- Action Buttons -->
                     <div class="d-flex gap-2 flex-wrap">
+                        <button type="button" class="btn btn-primary btn-sm"
+                                data-feedback-id="{{ feedback.id }}"
+                                aria-controls="response-form-{{ feedback.id }}"
+                                onclick="showResponseForm(this.dataset.feedbackId)">
+                            {% if feedback.admin_response %}Edit Response{% else %}Respond{% endif %}
+                        </button>
                         <div class="btn-group btn-group-sm">
                             <button class="btn btn-outline-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown">
                                 Status
@@ -162,6 +178,18 @@
                             <i class="fas fa-trash"></i> Delete
                         </button>
                     </div>
+
+                    <form id="response-form-{{ feedback.id }}" class="response-form" style="display: none;"
+                          method="post" action="{{ url_for('admin.respond_to_feedback', feedback_id=feedback.id) }}"
+                          data-feedback-id="{{ feedback.id }}" onsubmit="submitResponse(event, this.dataset.feedbackId)">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <label class="form-label" for="response-{{ feedback.id }}">Response</label>
+                        <textarea class="form-control mb-3" id="response-{{ feedback.id }}" name="response" rows="3" required>{{ feedback.admin_response or '' }}</textarea>
+                        <div class="alert alert-danger response-error" role="alert" hidden></div>
+                        <button type="submit" class="btn btn-success btn-sm">Save Response</button>
+                        <button type="button" class="btn btn-outline-secondary btn-sm" data-feedback-id="{{ feedback.id }}"
+                                onclick="hideResponseForm(this.dataset.feedbackId)">Cancel</button>
+                    </form>
                 </div>
             </div>
             {% endfor %}
@@ -194,22 +222,25 @@ function submitResponse(event, feedbackId) {
     event.preventDefault();
     const form = event.target;
     const formData = new FormData(form);
+    const errorBox = form.querySelector('.response-error');
+    errorBox.hidden = true;
+    errorBox.textContent = '';
 
     fetch(`/admin/feedbacks/${feedbackId}/respond`, {
         method: 'POST',
         body: formData
     })
-    .then(response => response.json())
-    .then(data => {
-        if (data.success) {
-            showToast(data.message, 'success');
-            setTimeout(() => location.reload(), 1500);
-        } else {
-            showToast('Error: ' + data.message, 'error');
+    .then(async response => {
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data?.success) {
+            throw new Error(data?.message || data?.error || 'Unable to save response. Please try again.');
         }
+        showToast(data.message, 'success');
+        setTimeout(() => location.reload(), 1500);
     })
     .catch(error => {
-        showToast('Error sending response: ' + error, 'error');
+        errorBox.textContent = error.message;
+        errorBox.hidden = false;
     });
 }
 
