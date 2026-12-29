@@ -29,6 +29,7 @@ from utils import (
     get_client_ip, hash_value, detect_region, detect_device,
     get_detailed_location, parse_browser, parse_os, get_isp_info,
     classify_behavior, detect_suspicious, decide_target, evaluate_state,
+    evaluate_state_with_reason,
     trust_score, attention_decay, country_to_continent, normalize_isp,
     sanitize_csv_cell, escape_like_pattern, get_effective_tier,
     is_valid_http_url as _is_valid_http_url,
@@ -241,10 +242,10 @@ def _evaluate_and_persist_state(link, now, ddos_rules) -> str:
     if _link_is_paused(link):
         return link["state"]
 
-    new_state = evaluate_state(link["id"], now, ddos_rules)
+    new_state, reason = evaluate_state_with_reason(link["id"], now, ddos_rules)
     if new_state != link["state"]:
-        if new_state == "Inactive":
-            # Mark as auto-disabled so DDoS recovery works consistent with state
+        if new_state == "Inactive" and reason == "kill_switch":
+            # Only security kill-switch triggers auto-disable and DDoS protection level 5
             execute_db(
                 "UPDATE links SET state = ?, auto_disabled = 1, protection_level = 5, ddos_detected_at = ? WHERE id = ?",
                 [new_state, now.isoformat(), link["id"]],

@@ -665,13 +665,15 @@ def decide_target(link, behavior: str, session_count: int) -> str:
     return link["primary_url"]
 
 
-def evaluate_state(link_id: int, now: datetime, rules: dict = None) -> str:
-    """Evaluate link state based on activity"""
+def evaluate_state_with_reason(
+    link_id: int, now: datetime, rules: dict = None
+) -> tuple[str, str | None]:
+    """Evaluate link state and return (state, transition_reason)."""
     if not rules:
         rules = {'health_kill_switch': 20}
-        
+
     from config import STATE_DECAY_DAYS, ATTENTION_DECAY_DAYS
-    
+
     recent = query_db(
         """
         SELECT ts, is_suspicious FROM visits
@@ -682,23 +684,29 @@ def evaluate_state(link_id: int, now: datetime, rules: dict = None) -> str:
         [link_id],
     )
     if not recent:
-        return "Active"
+        return "Active", None
 
     latest_time = datetime.fromisoformat(recent[0]["ts"])
     days_since = (now - latest_time).days
     suspicious_hits = sum(1 for v in recent if v["is_suspicious"])
 
     kill_threshold = rules.get('health_kill_switch', 20)
-    
+
     if suspicious_hits >= kill_threshold:
-        return "Inactive"
+        return "Inactive", "kill_switch"
     if days_since > STATE_DECAY_DAYS:
-        return "Inactive"
+        return "Inactive", "decay"
     if days_since > ATTENTION_DECAY_DAYS:
-        return "Decaying"
+        return "Decaying", None
     if len(recent) >= 10:
-        return "High Interest"
-    return "Active"
+        return "High Interest", None
+    return "Active", None
+
+
+def evaluate_state(link_id: int, now: datetime, rules: dict = None) -> str:
+    """Evaluate link state based on activity"""
+    state, _ = evaluate_state_with_reason(link_id, now, rules)
+    return state
 
 
 def trust_score(link_id: int, cutoff=None, *, visit_filter=None) -> int:
