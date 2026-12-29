@@ -15,7 +15,7 @@ from flask import Blueprint, current_app, g, jsonify, make_response, request
 from werkzeug.security import generate_password_hash
 
 from config import MEMBERSHIP_TIERS
-from database import execute_db, get_db, query_db
+from database import execute_db, get_db, query_db, visit_retention_clause
 from routes.links import (
     ALLOWED_BEHAVIOR_RULES,
     OVERVIEW_FILTER_STATES,
@@ -51,12 +51,6 @@ _LINK_FIELDS = (
     "state, created_at, expires_at, max_clicks, "
     "health_status, last_http_status, last_health_check_at"
 )
-
-
-def _is_valid_http_url(raw_url):
-    if not isinstance(raw_url, str):
-        return False
-    return is_valid_http_url(raw_url.strip())
 
 
 def _serialize_link(row):
@@ -376,19 +370,16 @@ def create_link():
         )
 
     primary_url = data.get("primary_url")
-    if not _is_valid_http_url(primary_url):
+    if not is_valid_http_url(primary_url):
         return problem_response(400, "primary_url must be a valid http or https URL")
-    primary_url = primary_url.strip()
 
     returning_url = data.get("returning_url", primary_url)
-    if not _is_valid_http_url(returning_url):
+    if not is_valid_http_url(returning_url):
         return problem_response(400, "returning_url must be a valid http or https URL")
-    returning_url = returning_url.strip()
 
     cta_url = data.get("cta_url", primary_url)
-    if not _is_valid_http_url(cta_url):
+    if not is_valid_http_url(cta_url):
         return problem_response(400, "cta_url must be a valid http or https URL")
-    cta_url = cta_url.strip()
 
     raw_behavior_rule = data.get("behavior_rule", "standard")
     if not isinstance(raw_behavior_rule, str):
@@ -737,9 +728,9 @@ def update_link(code):
     app_hosts = get_request_app_hosts()
     for field in ("primary_url", "returning_url", "cta_url"):
         if field in data:
-            if not _is_valid_http_url(data[field]):
+            if not is_valid_http_url(data[field]):
                 return problem_response(400, f"{field} must be a valid http or https URL")
-            cleaned_url = data[field].strip()
+            cleaned_url = data[field]
             is_safe, safety_error = validate_destination_url(
                 cleaned_url,
                 link_code=row["code"],
@@ -922,23 +913,27 @@ def get_link_stats(code):
         return err
 
     try:
+        retention_clause, retention_params = visit_retention_clause(g.api_user["id"])
+        visit_params = [row["id"], *retention_params]
         summary = query_db(
             "SELECT COUNT(*) AS total_clicks, "
             "COUNT(DISTINCT session_id) AS unique_visitors, "
             "SUM(CASE WHEN is_suspicious = 1 THEN 1 ELSE 0 END) AS suspicious_clicks "
-            "FROM visits WHERE link_id = ?",
-            [row["id"]],
+            f"FROM visits WHERE link_id = ?{retention_clause}",
+            visit_params,
             one=True,
         )
         top_countries = query_db(
             "SELECT COALESCE(country, 'Unknown') AS country, COUNT(*) AS count "
-            "FROM visits WHERE link_id = ? GROUP BY country ORDER BY count DESC LIMIT 5",
-            [row["id"]],
+            f"FROM visits WHERE link_id = ?{retention_clause} "
+            "GROUP BY country ORDER BY count DESC LIMIT 5",
+            visit_params,
         )
         top_devices = query_db(
             "SELECT COALESCE(device, 'Unknown') AS device, COUNT(*) AS count "
-            "FROM visits WHERE link_id = ? GROUP BY device ORDER BY count DESC LIMIT 5",
-            [row["id"]],
+            f"FROM visits WHERE link_id = ?{retention_clause} "
+            "GROUP BY device ORDER BY count DESC LIMIT 5",
+            visit_params,
         )
     except Exception:
         return problem_response(500, "Failed to fetch link statistics")

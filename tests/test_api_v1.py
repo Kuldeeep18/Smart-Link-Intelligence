@@ -940,3 +940,198 @@ class ApiV1Tests(unittest.TestCase):
             self.assertTrue(body["type"])
             self.assertIsInstance(body["detail"], str)
             self.assertTrue(body["detail"])
+
+    def test_expired_paid_tier_enforces_free_quota_and_expiry(self):
+        self._set_user_tier(self.alice_id, "elite_pro", days_valid=-1)
+        token, _ = self._create_key_via_settings(self.client, self.alice_id, "Expired Key")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # Default link expiration should be capped at the free tier 7-day window
+        before = utcnow()
+        first = self.client.post(
+            "/api/v1/links",
+            json={"primary_url": "https://example.com/expired-0"},
+            headers=headers,
+        )
+        self.assertEqual(first.status_code, 201)
+        expires_at = first.get_json()["link"]["expires_at"]
+        self.assertIsNotNone(expires_at)
+        expected_max = before + timedelta(days=config.MEMBERSHIP_TIERS["free"]["validity_days"], minutes=1)
+        from datetime import datetime
+        self.assertLessEqual(datetime.fromisoformat(expires_at), expected_max)
+
+        # Explicitly clearing or extending expiry beyond 7 days is rejected with 403
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/links",
+                json={"primary_url": "https://example.com/no-exp", "expires_at": None},
+                headers=headers,
+            ).status_code,
+            403,
+        )
+        far_future = (utcnow() + timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertEqual(
+            self.client.post(
+                "/api/v1/links",
+                json={"primary_url": "https://example.com/far-exp", "expires_at": far_future},
+                headers=headers,
+            ).status_code,
+            403,
+        )
+
+        # Quota is capped at the free tier limit (10 links)
+        max_links = config.MEMBERSHIP_TIERS["free"]["max_links"]
+        for i in range(1, max_links):
+            resp = self.client.post(
+                "/api/v1/links",
+                json={"primary_url": f"https://example.com/expired-{i}"},
+                headers=headers,
+            )
+            self.assertEqual(resp.status_code, 201)
+
+        over_limit = self.client.post(
+            "/api/v1/links",
+            json={"primary_url": "https://example.com/expired-overflow"},
+            headers=headers,
+        )
+        self.assertEqual(over_limit.status_code, 403)
+        self.assertEqual(over_limit.mimetype, "application/problem+json")
+
+    def test_get_link_stats_respects_analytics_retention(self):
+        token, _ = self._create_key_via_settings(self.client, self.alice_id, "Retention Key")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        created = self.client.post(
+            "/api/v1/links",
+            json={"primary_url": "https://example.com/retained", "code": "ret_link"},
+            headers=headers,
+        )
+        self.assertEqual(created.status_code, 201)
+        link_id = created.get_json()["link"]["id"]
+
+        recent_ts = (utcnow() - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        old_ts = (utcnow() - timedelta(days=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "INSERT INTO user_preferences (user_id, analytics_retention) VALUES (?, ?)",
+            (self.alice_id, 30),
+        )
+        conn.execute(
+            "INSERT INTO visits (link_id, session_id, ip_hash, ts, country, device, is_suspicious) "
+            "VALUES (?, 's_recent', 'h1', ?, 'India', 'Desktop', 0)",
+            (link_id, recent_ts),
+        )
+        conn.execute(
+            "INSERT INTO visits (link_id, session_id, ip_hash, ts, country, device, is_suspicious) "
+            "VALUES (?, 's_old', 'h2', ?, 'Canada', 'Mobile', 1)",
+            (link_id, old_ts),
+        )
+        conn.commit()
+        conn.close()
+
+        stats_resp = self.client.get("/api/v1/links/ret_link/stats", headers=headers)
+        self.assertEqual(stats_resp.status_code, 200)
+        stats = stats_resp.get_json()
+        self.assertEqual(stats["total_clicks"], 1)
+        self.assertEqual(stats["unique_visitors"], 1)
+        self.assertEqual(stats["suspicious_clicks"], 0)
+        self.assertEqual(stats["top_countries"], [{"country": "India", "count": 1}])
+        self.assertEqual(stats["top_devices"], [{"device": "Desktop", "count": 1}])
+
+        # Retention 0 means keep visits forever
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "UPDATE user_preferences SET analytics_retention = 0 WHERE user_id = ?",
+            (self.alice_id,),
+        )
+        conn.commit()
+        conn.close()
+
+        forever_resp = self.client.get("/api/v1/links/ret_link/stats", headers=headers)
+        self.assertEqual(forever_resp.status_code, 200)
+        forever_stats = forever_resp.get_json()
+        self.assertEqual(forever_stats["total_clicks"], 2)
+        self.assertEqual(forever_stats["unique_visitors"], 2)
+        self.assertEqual(forever_stats["suspicious_clicks"], 1)
+
+    def test_url_control_characters_rejected_on_create_and_update(self):
+        token, _ = self._create_key_via_settings(self.client, self.alice_id, "URL Key")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        bad_urls = (
+            "https://example.com\n",
+            "https://example.com\r\n",
+            "\rhttps://example.com",
+            "https://example.com/path\nwith-newline",
+            "https://example.com\t",
+            " https://example.com ",
+        )
+        for bad_url in bad_urls:
+            for field in ("primary_url", "returning_url", "cta_url"):
+                payload = {"primary_url": "https://example.com/ok", field: bad_url}
+                resp = self.client.post("/api/v1/links", json=payload, headers=headers)
+                self.assertEqual(resp.status_code, 400, f"Expected 400 for POST {field}={bad_url!r}")
+
+        created = self.client.post(
+            "/api/v1/links",
+            json={"primary_url": "https://example.com/clean", "code": "url_ok"},
+            headers=headers,
+        )
+        self.assertEqual(created.status_code, 201)
+
+        for bad_url in bad_urls:
+            for field in ("primary_url", "returning_url", "cta_url"):
+                resp = self.client.patch(
+                    "/api/v1/links/url_ok",
+                    json={field: bad_url},
+                    headers=headers,
+                )
+                self.assertEqual(resp.status_code, 400, f"Expected 400 for PATCH {field}={bad_url!r}")
+
+    def test_delete_link_cleans_up_unreferenced_preview_upload(self):
+        upload_dir = os.path.join(self.tmpdir.name, "uploads")
+        os.makedirs(upload_dir, exist_ok=True)
+        self.flask_app.config["UPLOAD_FOLDER"] = upload_dir
+
+        orphan_name = "orphan_preview.png"
+        orphan_path = os.path.join(upload_dir, orphan_name)
+        with open(orphan_path, "wb") as f:
+            f.write(b"png-orphan")
+
+        shared_name = "shared_preview.png"
+        shared_path = os.path.join(upload_dir, shared_name)
+        with open(shared_path, "wb") as f:
+            f.write(b"png-shared")
+
+        token, _ = self._create_key_via_settings(self.client, self.alice_id, "Cleanup Key")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        for code, img_name in (
+            ("prev_orphan", orphan_name),
+            ("prev_shared_1", shared_name),
+            ("prev_shared_2", shared_name),
+        ):
+            resp = self.client.post(
+                "/api/v1/links",
+                json={
+                    "primary_url": f"https://example.com/{code}",
+                    "code": code,
+                    "preview_image": img_name,
+                },
+                headers=headers,
+            )
+            self.assertEqual(resp.status_code, 201)
+
+        # Deleting a link whose preview image is unreferenced removes the file
+        del_orphan = self.client.delete("/api/v1/links/prev_orphan", headers=headers)
+        self.assertEqual(del_orphan.status_code, 200)
+        self.assertFalse(os.path.exists(orphan_path))
+
+        # Deleting one link sharing a preview image keeps the file until no link references it
+        del_shared_1 = self.client.delete("/api/v1/links/prev_shared_1", headers=headers)
+        self.assertEqual(del_shared_1.status_code, 200)
+        self.assertTrue(os.path.exists(shared_path))
+
+        del_shared_2 = self.client.delete("/api/v1/links/prev_shared_2", headers=headers)
+        self.assertEqual(del_shared_2.status_code, 200)
+        self.assertFalse(os.path.exists(shared_path))
