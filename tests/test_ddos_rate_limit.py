@@ -142,7 +142,7 @@ class TestPerIpRateLimiting(unittest.TestCase):
                 self.assertNotIn(b"Rate Limited", resp.data)
 
             blocked_resp = self.client.get("/r/pro123", headers=headers, follow_redirects=False)
-            self.assertEqual(blocked_resp.status_code, 200)
+            self.assertEqual(blocked_resp.status_code, 429)
             self.assertIn(b"Rate Limited", blocked_resp.data)
 
         conn = sqlite3.connect(self.test_db)
@@ -152,6 +152,36 @@ class TestPerIpRateLimiting(unittest.TestCase):
         ).fetchall()
         conn.close()
         self.assertIn(("rate_limit",), rows)
+
+    def test_blocked_status_codes_on_redirect_and_password_routes(self):
+        conn = sqlite3.connect(self.test_db)
+        conn.execute(
+            "UPDATE links SET password_hash = ? WHERE id = ?",
+            ("test-password-hash", self.pro_link_id),
+        )
+        conn.commit()
+        conn.close()
+
+        ddos = self.flask_app.extensions["ddos"]
+        cases = (
+            ("disabled", 403, (True, "disabled"), (True, "rate_limited")),
+            ("temporary_disabled", 403, (True, "temporary_disabled"), (True, "rate_limited")),
+            ("burst_attack", 403, (False, ""), (False, "burst_attack")),
+            ("rate_limited", 429, (False, ""), (False, "rate_limited")),
+        )
+
+        for endpoint in ("/r/pro123", "/p/pro123"):
+            for name, expected_status, protection, rate_result in cases:
+                with self.subTest(endpoint=endpoint, status=name):
+                    with (
+                        patch.object(ddos, "detect_ddos_attack", return_value=(False, "", 0)),
+                        patch.object(ddos, "is_link_protected", return_value=protection),
+                        patch.object(ddos, "check_rate_limit", return_value=rate_result),
+                    ):
+                        response = self.client.get(endpoint, follow_redirects=False)
+
+                    self.assertEqual(response.status_code, expected_status)
+                    self.assertIn(b"ddos_blocked", response.data.lower())
 
     def test_free_tier_link_is_not_rate_limited(self):
         headers = {"User-Agent": "Mozilla/5.0", "X-Forwarded-For": "203.0.113.20"}
