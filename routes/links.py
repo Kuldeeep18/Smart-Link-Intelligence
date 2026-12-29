@@ -1953,6 +1953,64 @@ def _analytics_visit_filter(user_id):
     return clause + " AND ts >= ? AND ts < ?", params + [start.isoformat(), end_exclusive.isoformat()]
 
 
+def _query_visit_breakdowns(link_id, retention_clause, retention_params):
+    """Aggregate top referrers, browsers, and operating systems in single SQL GROUP BY queries."""
+    referrer_rows = query_db(
+        """
+        SELECT
+            CASE
+                WHEN referrer IS NULL OR TRIM(referrer) = '' OR LOWER(TRIM(referrer)) = 'no referrer'
+                THEN 'Direct / No Referrer'
+                ELSE TRIM(referrer)
+            END as label,
+            COUNT(*) as count
+        FROM visits
+        WHERE link_id = ?{retention_clause}
+        GROUP BY label
+        ORDER BY count DESC, label ASC
+        LIMIT 10
+        """.format(retention_clause=retention_clause),
+        [link_id] + retention_params,
+    )
+    browser_rows = query_db(
+        """
+        SELECT
+            CASE
+                WHEN browser IS NULL OR TRIM(browser) = '' THEN 'Unknown'
+                ELSE TRIM(browser)
+            END as label,
+            COUNT(*) as count
+        FROM visits
+        WHERE link_id = ?{retention_clause}
+        GROUP BY label
+        ORDER BY count DESC, label ASC
+        LIMIT 10
+        """.format(retention_clause=retention_clause),
+        [link_id] + retention_params,
+    )
+    os_rows = query_db(
+        """
+        SELECT
+            CASE
+                WHEN os IS NULL OR TRIM(os) = '' THEN 'Unknown'
+                ELSE TRIM(os)
+            END as label,
+            COUNT(*) as count
+        FROM visits
+        WHERE link_id = ?{retention_clause}
+        GROUP BY label
+        ORDER BY count DESC, label ASC
+        LIMIT 10
+        """.format(retention_clause=retention_clause),
+        [link_id] + retention_params,
+    )
+    return (
+        [dict(row) for row in referrer_rows],
+        [dict(row) for row in browser_rows],
+        [dict(row) for row in os_rows],
+    )
+
+
 @links_bp.route("/links/<code>")
 @login_or_admin_required
 def analytics(code):
@@ -2265,6 +2323,10 @@ def analytics(code):
         # Create a simple list of dicts {country: "USA", count: 10}
         country_data = [{'country': row['country'], 'count': row['count']} for row in country_data_raw]
 
+        referrer_data, browser_data, os_data = _query_visit_breakdowns(
+            link["id"], retention_clause, retention_params
+        )
+
         analytics_payload = {
             "totals": {"total": total_visits, "unique_visitors": unique_visitors},
             "intent": {
@@ -2284,6 +2346,9 @@ def analytics(code):
             "cities": [dict(row) for row in city_data],
             "device": [dict(row) for row in device_data],
             "isp": [dict(row) for row in isp_data],
+            "referrer": referrer_data,
+            "browser": browser_data,
+            "os": os_data,
             "weekend_insight": weekend_insight
         }
         
@@ -2336,6 +2401,9 @@ def analytics(code):
             behavior_rule=behavior_rule,
             detailed_visitors=detailed_visitors,
             isp_data=isp_data,
+            referrer_data=referrer_data,
+            browser_data=browser_data,
+            os_data=os_data,
             is_admin=is_admin,
             security_profile=security_profile,
         )
@@ -2695,6 +2763,16 @@ def export_csv(code_id):
     # Device
     for d in device_data:
         writer.writerow(['Device', sanitize_csv_cell(d['device']), d['count']])
+
+    referrer_data, browser_data, os_data = _query_visit_breakdowns(
+        link["id"], retention_clause, retention_params
+    )
+    for r in referrer_data:
+        writer.writerow(['Referrer', sanitize_csv_cell(r['label']), r['count']])
+    for b in browser_data:
+        writer.writerow(['Browser', sanitize_csv_cell(b['label']), b['count']])
+    for o in os_data:
+        writer.writerow(['OS', sanitize_csv_cell(o['label']), o['count']])
         
     # Hourly
     for h in sorted(hour_counts):

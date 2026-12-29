@@ -1008,6 +1008,75 @@
         </div>
 
       </div>
+
+      <!-- Row 5: Referrer, Browser, and OS Breakdowns -->
+      <div class="row g-4 mt-1">
+        <div class="col-lg-4">
+          <div class="card shadow-sm h-100">
+            <div class="card-body">
+              <h4 class="h6 fw-bold mb-3">Top Referrers</h4>
+              <div style="height: 180px;">
+                <canvas id="referrerChart" role="img" aria-label="Top Referrers chart"></canvas>
+              </div>
+              <div class="mt-3 table-responsive border rounded" style="max-height: 150px; overflow-y: auto;">
+                <table class="table table-sm table-hover mb-0" style="font-size: 13px;" aria-label="Top Referrers breakdown">
+                  <thead class="table-light sticky-top">
+                    <tr>
+                      <th scope="col" class="ps-2">Referrer</th>
+                      <th scope="col" class="text-end pe-2">Clicks</th>
+                    </tr>
+                  </thead>
+                  <tbody id="referrerTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-lg-4">
+          <div class="card shadow-sm h-100">
+            <div class="card-body">
+              <h4 class="h6 fw-bold mb-3">Browsers</h4>
+              <div style="height: 180px;">
+                <canvas id="browserChart" role="img" aria-label="Browsers breakdown chart"></canvas>
+              </div>
+              <div class="mt-3 table-responsive border rounded" style="max-height: 150px; overflow-y: auto;">
+                <table class="table table-sm table-hover mb-0" style="font-size: 13px;" aria-label="Browsers breakdown">
+                  <thead class="table-light sticky-top">
+                    <tr>
+                      <th scope="col" class="ps-2">Browser</th>
+                      <th scope="col" class="text-end pe-2">Clicks</th>
+                    </tr>
+                  </thead>
+                  <tbody id="browserTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-lg-4">
+          <div class="card shadow-sm h-100">
+            <div class="card-body">
+              <h4 class="h6 fw-bold mb-3">Operating Systems</h4>
+              <div style="height: 180px;">
+                <canvas id="osChart" role="img" aria-label="Operating Systems breakdown chart"></canvas>
+              </div>
+              <div class="mt-3 table-responsive border rounded" style="max-height: 150px; overflow-y: auto;">
+                <table class="table table-sm table-hover mb-0" style="font-size: 13px;" aria-label="Operating Systems breakdown">
+                  <thead class="table-light sticky-top">
+                    <tr>
+                      <th scope="col" class="ps-2">OS</th>
+                      <th scope="col" class="text-end pe-2">Clicks</th>
+                    </tr>
+                  </thead>
+                  <tbody id="osTableBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- Detailed Visitor Log Section (Grabify-like) -->
