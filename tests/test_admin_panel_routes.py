@@ -318,5 +318,45 @@ class UserManagementTests(AdminTestCase):
         self.assertEqual(response.status_code, 404)
 
 
+class ExpiredTierAndActivityTests(AdminTestCase):
+    def setUp(self):
+        super().setUp()
+        self.login_admin()
+
+    def test_expired_premium_user_detail_and_broadcast_show_effective_free_tier(self):
+        from datetime import timedelta
+        expired_at = (utcnow() - timedelta(days=5)).isoformat()
+        self.insert(
+            "UPDATE users SET is_premium = 1, membership_tier = 'elite_pro', premium_expires_at = ? WHERE id = ?",
+            expired_at, self.alice,
+        )
+
+        detail_resp = self.client.get(f"/admin/users/{self.alice}")
+        self.assertEqual(detail_resp.status_code, 200)
+        html = detail_resp.data.decode("utf-8")
+        self.assertIn("Free User", html)
+        self.assertIn("Expired", html)
+        self.assertIn("Grant Premium", html)
+        self.assertNotIn("Remove Premium", html)
+
+        broadcast_resp = self.client.get("/admin/broadcast")
+        self.assertEqual(broadcast_resp.status_code, 200)
+        b_html = broadcast_resp.data.decode("utf-8")
+        self.assertIn("Free", b_html)
+        self.assertNotIn("Elite_Pro", b_html)
+
+    def test_activity_filter_populates_distinct_activity_types(self):
+        self.insert(
+            "INSERT INTO user_activity (user_id, activity_type, details, ip_address, timestamp) "
+            "VALUES (?, ?, ?, ?, ?)",
+            self.alice, "custom_export", "Exported CSV", "127.0.0.1", utcnow().isoformat(),
+        )
+        resp = self.client.get("/admin/activity")
+        self.assertEqual(resp.status_code, 200)
+        html = resp.data.decode("utf-8")
+        self.assertIn('value="custom_export"', html)
+        self.assertIn("Custom Export", html)
+
+
 if __name__ == "__main__":
     unittest.main()
