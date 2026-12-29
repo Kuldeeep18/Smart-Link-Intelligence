@@ -10,9 +10,13 @@
       <p class="text-muted mb-0">Comprehensive analytics and management for all your smart links</p>
     </div>
     <div class="text-end">
-      {% if effective_tier != 'free' %}
+      {% if effective_tier == 'elite_pro' %}
+      <span class="badge bg-primary text-white">
+        <i class="bi bi-shield-fill-check me-1"></i>Elite Pro
+      </span>
+      {% elif effective_tier != 'free' %}
       <span class="badge bg-warning text-dark">
-        <i class="bi bi-crown-fill me-1"></i>LinkPro Elite
+        <i class="bi bi-crown-fill me-1"></i>Elite
       </span>
       {% endif %}
     </div>

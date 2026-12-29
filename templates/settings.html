@@ -10,9 +10,13 @@
       <p class="text-muted mb-0">Manage your account preferences and application settings</p>
     </div>
     <div class="text-end">
-      {% if effective_tier != 'free' %}
+      {% if effective_tier == 'elite_pro' %}
+      <span class="badge bg-primary text-white">
+        <i class="bi bi-shield-fill-check me-1"></i>Elite Pro
+      </span>
+      {% elif effective_tier != 'free' %}
       <span class="badge bg-warning text-dark">
-        <i class="bi bi-crown-fill me-1"></i>LinkPro Elite
+        <i class="bi bi-crown-fill me-1"></i>Elite
       </span>
       {% endif %}
     </div>
@@ -255,6 +259,12 @@
                 </div>
               </div>
               <div class="col-12">
+                {% if effective_tier == 'elite_pro' %}
+                <div class="bg-primary bg-opacity-10 rounded p-3">
+                  <div class="h4 fw-bold text-primary mb-1">Elite Pro Member</div>
+                  <div class="small text-primary">Account Type</div>
+                </div>
+                {% else %}
                 <div class="bg-warning bg-opacity-10 rounded p-3">
                   <div class="h4 fw-bold text-warning mb-1">
                     {% if effective_tier != 'free' %}
@@ -265,6 +275,7 @@
                   </div>
                   <div class="small text-warning">Account Type</div>
                 </div>
+                {% endif %}
               </div>
             </div>
           </div>
@@ -284,9 +295,16 @@
                 <i class="bi bi-star-fill me-2"></i>Upgrade to Elite
               </a>
               {% endif %}
+              {% if effective_tier == 'elite_pro' %}
               <a href="{{ url_for('ads.create_ad') }}" class="btn btn-outline-primary">
                 <i class="bi bi-megaphone me-2"></i>Create Ad
               </a>
+              {% else %}
+              <button type="button" class="btn btn-outline-secondary" disabled
+                title="Custom Ads are exclusive to Elite Pro members">
+                <i class="bi bi-lock-fill me-2"></i>Create Ad (Elite Pro)
+              </button>
+              {% endif %}
               <button class="btn btn-outline-danger" onclick="showDeleteAccountModal()">
                 <i class="bi bi-trash me-2"></i>Delete Account
               </button>
@@ -306,7 +324,9 @@
               <div class="d-flex justify-content-between mb-2">
                 <span>Account Type:</span>
                 <span>
-                  {% if effective_tier != 'free' %}
+                  {% if effective_tier == 'elite_pro' %}
+                  <span class="badge bg-primary text-white">Elite Pro</span>
+                  {% elif effective_tier != 'free' %}
                   <span class="badge bg-warning text-dark">Elite</span>
                   {% else %}
                   <span class="badge bg-secondary">Free</span>
@@ -315,7 +335,7 @@
               </div>
               {% if effective_tier != 'free' and g.user.premium_expires_at %}
               <div class="d-flex justify-content-between">
-                <span>Elite Expires:</span>
+                <span>{% if effective_tier == 'elite_pro' %}Elite Pro Expires:{% else %}Elite Expires:{% endif %}</span>
                 <span>{{ g.user.premium_expires_at[:10] }}</span>
               </div>
               {% endif %}
@@ -368,11 +388,9 @@
 <script>
 function copyNewApiKey() {
   var input = document.getElementById('newApiKeyToken');
-  if (!input) return;
-  navigator.clipboard.writeText(input.value).then(function() {
-    if (typeof window.showToast === 'function') {
-      window.showToast('API key copied to clipboard', 'success');
-    }
+  if (!input || typeof window.copyTextToClipboard !== 'function') return;
+  window.copyTextToClipboard(input.value, {
+    successMessage: 'API key copied to clipboard.'
   });
 }
 </script>
