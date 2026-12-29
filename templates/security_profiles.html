@@ -202,7 +202,7 @@
                                 <div class="p-3 bg-white rounded-3 shadow-sm border-start border-danger border-4">
                                     <h6 class="fw-bold text-dark mb-1">7. Rapid Click Buffer (sec)</h6>
                                     <p class="small text-muted mb-0">The <strong>"Human Speed"</strong> test. Humans
-                                        rarely click faster than 0.3s apart. Millisecond-level clicks are flagged as
+                                        rarely click faster than the default threshold of 0.1s. Millisecond-level clicks are flagged as
                                         automated bot behavior.</p>
                                 </div>
                                 <div class="p-3 bg-white rounded-3 shadow-sm border-start border-danger border-4">
@@ -351,21 +351,21 @@
                             <div class="mb-3">
                                 <label class="form-label">Requests per IP (Minute)</label>
                                 <input type="number" name="requests_per_ip_per_minute" class="form-control" value="60"
-                                    min="0">
+                                    min="1" max="100000">
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">Requests per IP (Hour)</label>
                                 <input type="number" name="requests_per_ip_per_hour" class="form-control" value="1000"
-                                    min="0">
+                                    min="1" max="1000000">
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">Requests per Link (Minute)</label>
                                 <input type="number" name="requests_per_link_per_minute" class="form-control"
-                                    value="500" min="0">
+                                    value="500" min="1" max="1000000">
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">Burst Threshold (10s)</label>
-                                <input type="number" name="burst_threshold" class="form-control" value="100" min="0">
+                                <input type="number" name="burst_threshold" class="form-control" value="100" min="1" max="100000">
                             </div>
                         </div>
                         <div class="col-md-6 mb-3">
@@ -373,27 +373,27 @@
                             <div class="mb-3">
                                 <label class="form-label">Suspicious Threshold</label>
                                 <input type="number" name="suspicious_threshold" class="form-control" value="10"
-                                    min="0">
+                                    min="1" max="100000">
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">DDoS Block Threshold</label>
-                                <input type="number" name="ddos_threshold" class="form-control" value="50" min="0">
+                                <input type="number" name="ddos_threshold" class="form-control" value="50" min="2" max="1000000">
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">Rapid Click Buffer (sec)</label>
-                                <input type="number" step="0.1" name="rapid_click_limit" class="form-control"
-                                    value="0.3" min="0">
+                                <input type="number" step="0.001" name="rapid_click_limit" class="form-control"
+                                    value="0.1" min="0.001" max="60.0">
                             </div>
                             <div class="row">
                                 <div class="col-6 mb-3">
                                     <label class="form-label text-truncate w-100">Health Kill Switch</label>
                                     <input type="number" name="health_kill_switch" class="form-control" value="5"
-                                        min="0">
+                                        min="1" max="100000">
                                 </div>
                                 <div class="col-6 mb-3">
                                     <label class="form-label text-truncate w-100">Detection Window</label>
                                     <input type="number" name="detection_window_minutes" class="form-control" value="5"
-                                        min="0">
+                                        min="1" max="1440">
                                 </div>
                             </div>
                         </div>
@@ -432,22 +432,22 @@
                             <div class="mb-3">
                                 <label class="form-label">Requests per IP (Minute)</label>
                                 <input type="number" name="requests_per_ip_per_minute" id="edit_ip_min"
-                                    class="form-control" min="0">
+                                    class="form-control" min="1" max="100000">
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">Requests per IP (Hour)</label>
                                 <input type="number" name="requests_per_ip_per_hour" id="edit_ip_hour"
-                                    class="form-control" min="0">
+                                    class="form-control" min="1" max="1000000">
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">Requests per Link (Minute)</label>
                                 <input type="number" name="requests_per_link_per_minute" id="edit_link_min"
-                                    class="form-control" min="0">
+                                    class="form-control" min="1" max="1000000">
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">Burst Threshold (10s)</label>
                                 <input type="number" name="burst_threshold" id="edit_burst" class="form-control"
-                                    min="0">
+                                    min="1" max="100000">
                             </div>
                         </div>
                         <div class="col-md-6 mb-3">
@@ -455,27 +455,27 @@
                             <div class="mb-3">
                                 <label class="form-label">Suspicious Threshold</label>
                                 <input type="number" name="suspicious_threshold" id="edit_suspicious"
-                                    class="form-control" min="0">
+                                    class="form-control" min="1" max="100000">
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">DDoS Block Threshold</label>
-                                <input type="number" name="ddos_threshold" id="edit_ddos" class="form-control" min="0">
+                                <input type="number" name="ddos_threshold" id="edit_ddos" class="form-control" min="2" max="1000000">
                             </div>
                             <div class="mb-3">
                                 <label class="form-label">Rapid Click Buffer (sec)</label>
-                                <input type="number" step="0.1" name="rapid_click_limit" id="edit_rapid_click"
-                                    class="form-control" min="0">
+                                <input type="number" step="0.001" name="rapid_click_limit" id="edit_rapid_click"
+                                    class="form-control" min="0.001" max="60.0">
                             </div>
                             <div class="row">
                                 <div class="col-6 mb-3">
                                     <label class="form-label text-truncate w-100">Health Kill Switch</label>
                                     <input type="number" name="health_kill_switch" id="edit_health_kill"
-                                        class="form-control" min="0">
+                                        class="form-control" min="1" max="100000">
                                 </div>
                                 <div class="col-6 mb-3">
                                     <label class="form-label text-truncate w-100">Detection Window</label>
                                     <input type="number" name="detection_window_minutes" id="edit_detection_window"
-                                        class="form-control" min="0">
+                                        class="form-control" min="1" max="1440">
                                 </div>
                             </div>
                         </div>
@@ -506,7 +506,7 @@
                 const ddos = button.getAttribute('data-ddos');
                 const rapid = button.getAttribute('data-rapid-click');
                 const kill = button.getAttribute('data-health-kill');
-                const window = button.getAttribute('data-detection-window');
+                const detectionWindow = button.getAttribute('data-detection-window');
 
                 const form = document.getElementById('editProfileForm');
                 form.action = `/ddos-protection/security-profiles/update/${profileId}`;
@@ -520,7 +520,7 @@
                 document.getElementById('edit_ddos').value = ddos;
                 document.getElementById('edit_rapid_click').value = rapid;
                 document.getElementById('edit_health_kill').value = kill;
-                document.getElementById('edit_detection_window').value = window;
+                document.getElementById('edit_detection_window').value = detectionWindow;
             });
         }
     });

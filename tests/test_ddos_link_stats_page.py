@@ -177,6 +177,21 @@ class DDoSLinkStatsPageTests(unittest.TestCase):
         )
         self.assertEqual(view["status"], "Active")
 
+    def test_dashboard_shows_total_events_beyond_recent_events_limit(self):
+        for i in range(25):
+            self._add_event(
+                self.protected,
+                "rate_limited",
+                f"2026-01-02T10:{i:02d}:00",
+                RAW_IP,
+            )
+
+        response = self.client.get("/ddos-protection/")
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+        self.assertIn("<h3 class=\"mb-0\">25</h3>", html)
+        self.assertEqual(html.count("Rate Limited"), 20)
 
 if __name__ == "__main__":
     unittest.main()
