@@ -303,6 +303,69 @@ class DDoSSecurityAndCaptchaTests(unittest.TestCase):
         r5 = self.client.post("/r/lvl5/verify-captcha", data={"csrf_token": csrf, "captcha_answer": "1"})
         self.assertEqual(r5.status_code, 403)
 
+    def test_get_redirect_returns_403_for_level_4_and_5(self):
+        r4 = self.client.get("/r/lvl4", follow_redirects=False)
+        self.assertEqual(r4.status_code, 403)
+        self.assertIn(b"Temporarily Unavailable", r4.data)
+
+        r5 = self.client.get("/r/lvl5", follow_redirects=False)
+        self.assertEqual(r5.status_code, 403)
+        self.assertIn(b"Link Disabled", r5.data)
+
+    def test_escalation_disable_returns_403(self):
+        ddos = self.flask_app.extensions["ddos"]
+        for action in ("link_disabled", "temporary_disabled"):
+            with (
+                patch.object(ddos, "detect_ddos_attack", return_value=(True, "flood", 5)),
+                patch.object(ddos, "apply_protection", return_value=action),
+            ):
+                resp = self.client.get("/r/norm1", follow_redirects=False)
+                self.assertEqual(resp.status_code, 403)
+                self.assertIn(b"Link Protected", resp.data)
+
+    def test_password_route_returns_403_for_disabled_and_429_for_rate_limited(self):
+        conn = sqlite3.connect(self.test_db)
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO links (user_id, code, primary_url, created_at, protection_level, password_hash) VALUES (?, ?, ?, ?, ?, ?)",
+            (self.user_id, "pwd4", "https://example.com/p4", "2026-01-01T00:00:00", 4, "hash"),
+        )
+        cur.execute(
+            "INSERT INTO links (user_id, code, primary_url, created_at, protection_level, auto_disabled, password_hash) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (self.user_id, "pwd5", "https://example.com/p5", "2026-01-01T00:00:00", 5, 1, "hash"),
+        )
+        cur.execute(
+            "INSERT INTO links (user_id, code, primary_url, created_at, protection_level, password_hash) VALUES (?, ?, ?, ?, ?, ?)",
+            (self.user_id, "pwdok", "https://example.com/pok", "2026-01-01T00:00:00", 0, "hash"),
+        )
+        conn.commit()
+        conn.close()
+
+        r4 = self.client.get("/p/pwd4", follow_redirects=False)
+        self.assertEqual(r4.status_code, 403)
+        self.assertIn(b"Temporarily Unavailable", r4.data)
+
+        r5 = self.client.get("/p/pwd5", follow_redirects=False)
+        self.assertEqual(r5.status_code, 403)
+        self.assertIn(b"Link Disabled", r5.data)
+
+        ddos = self.flask_app.extensions["ddos"]
+        with (
+            patch.object(ddos, "detect_ddos_attack", return_value=(False, "", 0)),
+            patch.object(ddos, "check_rate_limit", return_value=(False, "rate_limited")),
+        ):
+            rr = self.client.get("/p/pwdok", follow_redirects=False)
+            self.assertEqual(rr.status_code, 429)
+            self.assertIn(b"Rate Limited", rr.data)
+
+        with (
+            patch.object(ddos, "detect_ddos_attack", return_value=(False, "", 0)),
+            patch.object(ddos, "check_rate_limit", return_value=(False, "burst_attack")),
+        ):
+            rb = self.client.get("/p/pwdok", follow_redirects=False)
+            self.assertEqual(rb.status_code, 403)
+            self.assertIn(b"Blocked", rb.data)
+
 
 if __name__ == "__main__":
     unittest.main()

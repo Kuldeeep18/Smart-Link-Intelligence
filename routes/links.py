@@ -641,7 +641,7 @@ def _ddos_protection_response(link, code, link_owner):
                 flash("This link has been automatically protected due to suspicious activity.", "warning")
                 return render_template("ddos_blocked.html",
                                     message="Link Protected",
-                                    description="This link has been automatically protected due to detected attacks.")
+                                    description="This link has been automatically protected due to detected attacks."), 403
 
     # Check if link is under protection
     is_protected, protection_status = ddos_protection.is_link_protected(link["id"])
@@ -650,12 +650,12 @@ def _ddos_protection_response(link, code, link_owner):
             flash("This link has been temporarily disabled due to suspicious activity.", "warning")
             return render_template("ddos_blocked.html",
                                 message="Link Disabled",
-                                description="This link has been automatically disabled due to detected DDoS attacks.")
+                                description="This link has been automatically disabled due to detected DDoS attacks."), 403
         elif protection_status == 'temporary_disabled':
             flash("This link is temporarily unavailable due to high traffic.", "warning")
             return render_template("ddos_blocked.html",
                                 message="Temporarily Unavailable",
-                                description="This link is temporarily disabled due to unusual traffic patterns. Please try again later.")
+                                description="This link is temporarily disabled due to unusual traffic patterns. Please try again later."), 403
         elif protection_status == 'captcha_required':
             if not _is_captcha_verified(link["id"]):
                 force_refresh = request.args.get("refresh_captcha") == "1"
@@ -680,12 +680,12 @@ def _ddos_protection_response(link, code, link_owner):
             flash("Too many requests. Please slow down.", "warning")
             return render_template("ddos_blocked.html",
                                 message="Rate Limited",
-                                description="You're making requests too quickly. Please wait a moment and try again.")
+                                description="You're making requests too quickly. Please wait a moment and try again."), 429
         elif rate_status == 'burst_attack':
             flash("Suspicious activity detected.", "danger")
             return render_template("ddos_blocked.html",
                                 message="Blocked",
-                                description="Suspicious activity detected from your connection.")
+                                description="Suspicious activity detected from your connection."), 403
 
     return None
 
