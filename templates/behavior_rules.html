@@ -172,7 +172,7 @@
                         <label class="form-label fw-semibold" for="edit_rule_name">
                             <i class="bi bi-tag me-1" aria-hidden="true"></i>Rule Name <span class="text-danger">*</span>
                         </label>
-                        <input type="text" name="rule_name" id="edit_rule_name" class="form-control" required>
+                        <input type="text" name="rule_name" maxlength="100" id="edit_rule_name" class="form-control" required>
                     </div>
 
                     <div class="mb-3">
@@ -236,7 +236,7 @@
                         <label class="form-label fw-semibold" for="create_rule_name">
                             <i class="bi bi-tag me-1" aria-hidden="true"></i>Rule Name <span class="text-danger">*</span>
                         </label>
-                        <input type="text" name="rule_name" id="create_rule_name" class="form-control"
+                        <input type="text" name="rule_name" maxlength="100" id="create_rule_name" class="form-control"
                             placeholder="e.g., E-commerce Rule, Blog Rule" required>
                         <div class="form-text">Give your rule a descriptive name</div>
                     </div>

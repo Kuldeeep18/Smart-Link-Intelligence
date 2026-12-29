@@ -564,7 +564,7 @@ def users():
             LIMIT ? OFFSET ?
         """
         search_param = escape_like_pattern(search)
-        users_list = query_db(users_query, [search_param, search_param, per_page, (page-1)*per_page])
+        user_params = [search_param, search_param]
         
         total_users = query_db("""
             SELECT COUNT(*) as count FROM users 
@@ -580,10 +580,13 @@ def users():
             ORDER BY u.created_at DESC
             LIMIT ? OFFSET ?
         """
-        users_list = query_db(users_query, [per_page, (page-1)*per_page])
+        user_params = []
         total_users = query_db("SELECT COUNT(*) as count FROM users", one=True)['count']
     
-    total_pages = (total_users + per_page - 1) // per_page
+    total_pages = max(1, (total_users + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+    users_list = query_db(users_query, user_params + [per_page, offset])
     users_data = []
 
     for row in users_list:
@@ -1197,7 +1200,7 @@ def broadcast():
 def analytics():
     """Advanced analytics dashboard"""
     # Date range filter
-    days = _parse_positive_int(request.args.get('days', 30), 30)
+    days = min(_parse_positive_int(request.args.get('days', 30), 30), 3650)
     start_date = utcnow() - timedelta(days=days)
     
     # Revenue analytics
@@ -1342,15 +1345,6 @@ def activity():
     
     where_clause = "WHERE " + " AND ".join(where_conditions) if where_conditions else ""
     
-    activities = query_db(f"""
-        SELECT ua.*, u.username, ua.user_id
-        FROM user_activity ua
-        JOIN users u ON ua.user_id = u.id
-        {where_clause}
-        ORDER BY ua.timestamp DESC
-        LIMIT ? OFFSET ?
-    """, params + [per_page, (page-1)*per_page])
-    
     # Get total count for pagination
     total_activities = query_db(f"""
         SELECT COUNT(*) as count
@@ -1359,7 +1353,19 @@ def activity():
         {where_clause}
     """, params, one=True)['count']
     
-    total_pages = (total_activities + per_page - 1) // per_page
+    total_pages = max(1, (total_activities + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    activities = query_db(f"""
+        SELECT ua.*, u.username, ua.user_id
+        FROM user_activity ua
+        JOIN users u ON ua.user_id = u.id
+        {where_clause}
+        ORDER BY ua.timestamp DESC
+        LIMIT ? OFFSET ?
+    """, params + [per_page, offset])
+
     activity_type_rows = query_db("""
         SELECT DISTINCT activity_type
         FROM user_activity
