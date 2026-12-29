@@ -72,7 +72,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
             if (adType === 'image' && !imageFile) {
                 e.preventDefault();
-                alert('Please select an image file for image-type advertisements.');
+                showToast('Please select an image file for image-type advertisements.', 'error');
                 return false;
             }
 
@@ -81,7 +81,7 @@ document.addEventListener('DOMContentLoaded', function () {
             const url = urlInput ? urlInput.value : '';
             if (url && !url.startsWith('http://') && !url.startsWith('https://')) {
                 e.preventDefault();
-                alert('Please enter a valid URL starting with http:// or https://');
+                showToast('Please enter a valid URL starting with http:// or https://', 'error');
                 return false;
             }
         });

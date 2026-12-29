@@ -20,14 +20,14 @@ function deleteUser(userId, username) {
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
-                    alert(data.message);
-                    window.location.href = '/admin/users';
+                    showToast(data.message, 'success');
+                    setTimeout(() => { window.location.href = '/admin/users'; }, 1500);
                 } else {
-                    alert('Error: ' + data.message);
+                    showToast('Error: ' + data.message, 'error');
                 }
             })
             .catch(error => {
-                alert('Error deleting user: ' + error);
+                showToast('Error deleting user: ' + error, 'error');
             });
     }
 }
@@ -65,14 +65,14 @@ function executePremiumToggle(userId, tier) {
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                alert(data.message);
-                location.reload();
+                showToast(data.message, 'success');
+                setTimeout(() => location.reload(), 1500);
             } else {
-                alert('Error: ' + data.message);
+                showToast('Error: ' + data.message, 'error');
             }
         })
         .catch(error => {
-            alert('Error toggling premium: ' + error);
+            showToast('Error toggling premium: ' + error, 'error');
         });
 }
 
@@ -86,13 +86,14 @@ function toggleAd(adId) {
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                location.reload();
+                showToast(data.message || 'Ad status toggled successfully', 'success');
+                setTimeout(() => location.reload(), 1500);
             } else {
-                alert('Error: ' + data.message);
+                showToast('Error: ' + data.message, 'error');
             }
         })
         .catch(error => {
-            alert('Error toggling ad: ' + error);
+            showToast('Error toggling ad: ' + error, 'error');
         });
 }
 
@@ -107,13 +108,14 @@ function deleteAd(adId) {
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
-                    location.reload();
+                    showToast(data.message || 'Ad deleted successfully', 'success');
+                    setTimeout(() => location.reload(), 1500);
                 } else {
-                    alert('Error: ' + data.message);
+                    showToast('Error: ' + data.message, 'error');
                 }
             })
             .catch(error => {
-                alert('Error deleting ad: ' + error);
+                showToast('Error deleting ad: ' + error, 'error');
             });
     }
 }

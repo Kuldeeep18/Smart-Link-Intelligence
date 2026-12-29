@@ -200,13 +200,14 @@
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
-                    location.reload();
+                    showToast(data.message || 'Ad status toggled successfully', 'success');
+                    setTimeout(() => location.reload(), 1500);
                 } else {
-                    alert('Error: ' + data.message);
+                    showToast('Error: ' + data.message, 'error');
                 }
             })
             .catch(error => {
-                alert('Error toggling ad: ' + error);
+                showToast('Error toggling ad: ' + error, 'error');
             });
     }
 
@@ -221,14 +222,14 @@
                 .then(response => response.json())
                 .then(data => {
                     if (data.success) {
-                        alert(data.message);
-                        location.reload();
+                        showToast(data.message, 'success');
+                        setTimeout(() => location.reload(), 1500);
                     } else {
-                        alert('Error: ' + data.message);
+                        showToast('Error: ' + data.message, 'error');
                     }
                 })
                 .catch(error => {
-                    alert('Error deleting ad: ' + error);
+                    showToast('Error deleting ad: ' + error, 'error');
                 });
         }
     }
