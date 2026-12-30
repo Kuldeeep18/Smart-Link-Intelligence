@@ -1576,8 +1576,9 @@ def delete_link(link_id):
         
         track_user_activity(g.user["id"], "delete_link", f"Deleted link: {link['code']}")
         return jsonify({"success": True, "message": f"Link '{link['code']}' has been deleted successfully"})
-    except Exception as e:
-        return jsonify({"success": False, "message": f"Error deleting link: {str(e)}"}), 500
+    except Exception:
+        current_app.logger.exception("Error deleting link %s", link_id)
+        return jsonify({"success": False, "message": "Failed to delete link"}), 500
 
 
 def _parse_optional_id(value, field_label):
