@@ -10,7 +10,7 @@
                     <p class="text-muted mb-0">Customize how visitors are classified based on their engagement</p>
                 </div>
                 <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#createRuleModal">
-                    <i class="bi bi-plus-circle me-2"></i>Create New Rule
+                    <i class="bi bi-plus-circle me-2" aria-hidden="true"></i>Create New Rule
                 </button>
             </div>
 
@@ -18,14 +18,14 @@
             <div class="card mb-4 border-info">
                 <div class="card-body">
                     <h5 class="card-title text-info">
-                        <i class="bi bi-info-circle me-2"></i>How Behavior Rules Work
+                        <i class="bi bi-info-circle me-2" aria-hidden="true"></i>How Behavior Rules Work
                     </h5>
                     <div class="row">
                         <div class="col-md-4">
                             <div class="text-center p-3">
                                 <div class="bg-primary text-white rounded-circle p-3 mb-2 mx-auto"
                                     style="width: 60px; height: 60px; display: flex; align-items: center; justify-content: center;">
-                                    <i class="bi bi-person fs-4"></i>
+                                    <i class="bi bi-person fs-4" aria-hidden="true"></i>
                                 </div>
                                 <h6 class="fw-bold">😊 Curious</h6>
                                 <small class="text-muted">First-time visitors → Primary URL</small>
@@ -35,7 +35,7 @@
                             <div class="text-center p-3">
                                 <div class="bg-warning text-white rounded-circle p-3 mb-2 mx-auto"
                                     style="width: 60px; height: 60px; display: flex; align-items: center; justify-content: center;">
-                                    <i class="bi bi-arrow-repeat fs-4"></i>
+                                    <i class="bi bi-arrow-repeat fs-4" aria-hidden="true"></i>
                                 </div>
                                 <h6 class="fw-bold">🤔 Interested</h6>
                                 <small class="text-muted">Return visitors → Returning URL</small>
@@ -45,7 +45,7 @@
                             <div class="text-center p-3">
                                 <div class="bg-success text-white rounded-circle p-3 mb-2 mx-auto"
                                     style="width: 60px; height: 60px; display: flex; align-items: center; justify-content: center;">
-                                    <i class="bi bi-fire fs-4"></i>
+                                    <i class="bi bi-fire fs-4" aria-hidden="true"></i>
                                 </div>
                                 <h6 class="fw-bold">🔥 Highly Engaged</h6>
                                 <small class="text-muted">Multiple clicks → CTA URL</small>
@@ -84,13 +84,13 @@
                                         {% endif %}
                                     </td>
                                     <td>
-                                        <i class="bi bi-clock me-1"></i>{{ rule.returning_window_hours }} hours
+                                        <i class="bi bi-clock me-1" aria-hidden="true"></i>{{ rule.returning_window_hours }} hours
                                     </td>
                                     <td>
-                                        <i class="bi bi-arrow-repeat me-1"></i>{{ rule.interested_threshold }} visits
+                                        <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>{{ rule.interested_threshold }} visits
                                     </td>
                                     <td>
-                                        <i class="bi bi-fire me-1"></i>{{ rule.engaged_threshold }} clicks
+                                        <i class="bi bi-fire me-1" aria-hidden="true"></i>{{ rule.engaged_threshold }} clicks
                                     </td>
                                     <td>
                                         {% if rule.is_default %}
@@ -106,19 +106,19 @@
                                             class="d-inline">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                             <button type="submit" class="btn btn-sm btn-outline-success"
-                                                title="Set as Default">
-                                                <i class="bi bi-check-circle"></i>
+                                                title="Set as Default" aria-label="Set as Default">
+                                                <i class="bi bi-check-circle" aria-hidden="true"></i>
                                             </button>
                                         </form>
                                         {% endif %}
 
-                                        <button type="button" class="btn btn-sm btn-outline-primary" title="Edit Rule"
+                                        <button type="button" class="btn btn-sm btn-outline-primary" title="Edit Rule" aria-label="Edit Rule"
                                             data-bs-toggle="modal" data-bs-target="#editRuleModal"
                                             data-rule-id="{{ rule.id }}" data-rule-name="{{ rule.rule_name }}"
                                             data-returning-window="{{ rule.returning_window_hours }}"
                                             data-interested="{{ rule.interested_threshold }}"
                                             data-engaged="{{ rule.engaged_threshold }}">
-                                            <i class="bi bi-pencil"></i>
+                                            <i class="bi bi-pencil" aria-hidden="true"></i>
                                         </button>
 
                                         {% if not rule.is_default %}
@@ -128,8 +128,8 @@
                                             onsubmit="return confirm('Are you sure you want to delete this rule?')">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                             <button type="submit" class="btn btn-sm btn-outline-danger"
-                                                title="Delete Rule">
-                                                <i class="bi bi-trash"></i>
+                                                title="Delete Rule" aria-label="Delete Rule">
+                                                <i class="bi bi-trash" aria-hidden="true"></i>
                                             </button>
                                         </form>
                                         {% endif %}
@@ -141,11 +141,11 @@
                     </div>
                     {% else %}
                     <div class="text-center py-5">
-                        <i class="bi bi-gear fs-1 text-muted mb-3"></i>
+                        <i class="bi bi-gear fs-1 text-muted mb-3" aria-hidden="true"></i>
                         <h5>No Behavior Rules Yet</h5>
                         <p class="text-muted">Create your first behavior rule to customize visitor classification</p>
                         <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#createRuleModal">
-                            <i class="bi bi-plus-circle me-2"></i>Create First Rule
+                            <i class="bi bi-plus-circle me-2" aria-hidden="true"></i>Create First Rule
                         </button>
                     </div>
                     {% endif %}
@@ -161,7 +161,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title">
-                    <i class="bi bi-pencil me-2"></i>Edit Behavior Rule
+                    <i class="bi bi-pencil me-2" aria-hidden="true"></i>Edit Behavior Rule
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
@@ -169,15 +169,15 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="modal-body">
                     <div class="col-12 mb-3">
-                        <label class="form-label fw-semibold">
-                            <i class="bi bi-tag me-1"></i>Rule Name <span class="text-danger">*</span>
+                        <label class="form-label fw-semibold" for="edit_rule_name">
+                            <i class="bi bi-tag me-1" aria-hidden="true"></i>Rule Name <span class="text-danger">*</span>
                         </label>
                         <input type="text" name="rule_name" id="edit_rule_name" class="form-control" required>
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label fw-semibold">
-                            <i class="bi bi-clock me-1"></i>Returning Window
+                        <label class="form-label fw-semibold" for="edit_returning_window">
+                            <i class="bi bi-clock me-1" aria-hidden="true"></i>Returning Window
                         </label>
                         <div class="input-group">
                             <input type="number" name="returning_window_hours" id="edit_returning_window"
@@ -187,8 +187,8 @@
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label fw-semibold">
-                            <i class="bi bi-arrow-repeat me-1"></i>Interested Threshold
+                        <label class="form-label fw-semibold" for="edit_interested">
+                            <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>Interested Threshold
                         </label>
                         <div class="input-group">
                             <input type="number" name="interested_threshold" id="edit_interested" class="form-control"
@@ -198,8 +198,8 @@
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label fw-semibold">
-                            <i class="bi bi-fire me-1"></i>Engaged Threshold
+                        <label class="form-label fw-semibold" for="edit_engaged">
+                            <i class="bi bi-fire me-1" aria-hidden="true"></i>Engaged Threshold
                         </label>
                         <div class="input-group">
                             <input type="number" name="engaged_threshold" id="edit_engaged" class="form-control" min="1"
@@ -211,7 +211,7 @@
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-primary">
-                        <i class="bi bi-save me-2"></i>Save Changes
+                        <i class="bi bi-save me-2" aria-hidden="true"></i>Save Changes
                     </button>
                 </div>
             </form>
@@ -225,7 +225,7 @@
         <div class="modal-content">
             <div class="modal-header">
                 <h5 class="modal-title">
-                    <i class="bi bi-plus-circle me-2"></i>Create New Behavior Rule
+                    <i class="bi bi-plus-circle me-2" aria-hidden="true"></i>Create New Behavior Rule
                 </h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
@@ -233,20 +233,20 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="modal-body">
                     <div class="col-12 mb-3">
-                        <label class="form-label fw-semibold">
-                            <i class="bi bi-tag me-1"></i>Rule Name <span class="text-danger">*</span>
+                        <label class="form-label fw-semibold" for="create_rule_name">
+                            <i class="bi bi-tag me-1" aria-hidden="true"></i>Rule Name <span class="text-danger">*</span>
                         </label>
-                        <input type="text" name="rule_name" class="form-control"
+                        <input type="text" name="rule_name" id="create_rule_name" class="form-control"
                             placeholder="e.g., E-commerce Rule, Blog Rule" required>
                         <div class="form-text">Give your rule a descriptive name</div>
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label fw-semibold">
-                            <i class="bi bi-clock me-1"></i>Returning Window
+                        <label class="form-label fw-semibold" for="create_returning_window">
+                            <i class="bi bi-clock me-1" aria-hidden="true"></i>Returning Window
                         </label>
                         <div class="input-group">
-                            <input type="number" name="returning_window_hours" class="form-control" value="48" min="1"
+                            <input type="number" name="returning_window_hours" id="create_returning_window" class="form-control" value="48" min="1"
                                 max="168" required>
                             <span class="input-group-text">hours</span>
                         </div>
@@ -254,11 +254,11 @@
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label fw-semibold">
-                            <i class="bi bi-arrow-repeat me-1"></i>Interested Threshold
+                        <label class="form-label fw-semibold" for="create_interested_threshold">
+                            <i class="bi bi-arrow-repeat me-1" aria-hidden="true"></i>Interested Threshold
                         </label>
                         <div class="input-group">
-                            <input type="number" name="interested_threshold" class="form-control" value="2" min="1"
+                            <input type="number" name="interested_threshold" id="create_interested_threshold" class="form-control" value="2" min="1"
                                 max="100" required>
                             <span class="input-group-text">visits</span>
                         </div>
@@ -266,11 +266,11 @@
                     </div>
 
                     <div class="mb-3">
-                        <label class="form-label fw-semibold">
-                            <i class="bi bi-fire me-1"></i>Engaged Threshold
+                        <label class="form-label fw-semibold" for="create_engaged_threshold">
+                            <i class="bi bi-fire me-1" aria-hidden="true"></i>Engaged Threshold
                         </label>
                         <div class="input-group">
-                            <input type="number" name="engaged_threshold" class="form-control" value="3" min="1"
+                            <input type="number" name="engaged_threshold" id="create_engaged_threshold" class="form-control" value="3" min="1"
                                 max="500" required>
                             <span class="input-group-text">clicks</span>
                         </div>
@@ -280,26 +280,26 @@
                     <!-- Preview -->
                     <div class="alert alert-info">
                         <h6 class="alert-heading">
-                            <i class="bi bi-eye me-2"></i>Rule Preview
+                            <i class="bi bi-eye me-2" aria-hidden="true"></i>Rule Preview
                         </h6>
                         <div class="row text-center">
                             <div class="col-md-4">
                                 <div class="p-2">
-                                    <i class="bi bi-person text-primary fs-4"></i>
+                                    <i class="bi bi-person text-primary fs-4" aria-hidden="true"></i>
                                     <div class="fw-bold">Curious</div>
                                     <small>First visit</small>
                                 </div>
                             </div>
                             <div class="col-md-4">
                                 <div class="p-2">
-                                    <i class="bi bi-arrow-repeat text-warning fs-4"></i>
+                                    <i class="bi bi-arrow-repeat text-warning fs-4" aria-hidden="true"></i>
                                     <div class="fw-bold">Interested</div>
                                     <small id="interestedPreview">2+ visits in 48h</small>
                                 </div>
                             </div>
                             <div class="col-md-4">
                                 <div class="p-2">
-                                    <i class="bi bi-fire text-success fs-4"></i>
+                                    <i class="bi bi-fire text-success fs-4" aria-hidden="true"></i>
                                     <div class="fw-bold">Highly Engaged</div>
                                     <small id="engagedPreview">3+ clicks total</small>
                                 </div>
@@ -310,7 +310,7 @@
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
                     <button type="submit" class="btn btn-primary">
-                        <i class="bi bi-check-circle me-2"></i>Create Rule
+                        <i class="bi bi-check-circle me-2" aria-hidden="true"></i>Create Rule
                     </button>
                 </div>
             </form>
