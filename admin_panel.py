@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from functools import wraps
 from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, Response, g, current_app
 from werkzeug.security import check_password_hash, generate_password_hash
-from config import ADMIN_SESSION_KEY, DATABASE
+from config import ADMIN_SESSION_KEY, DATABASE, USER_SESSION_KEY
 from database import prune_expired_visits
 from utils import (
     utcnow,
@@ -28,6 +28,8 @@ from utils import (
     is_valid_http_url,
     sanitize_csv_cell,
     get_effective_tier,
+    rotate_auth_session,
+    clear_auth_session,
 )
 
 admin_bp = Blueprint('admin', __name__, url_prefix='/admin')
@@ -333,6 +335,7 @@ def admin_login():
             return render_template('admin/login.html')
 
         if authenticated:
+            rotate_auth_session(preserve_keys=(USER_SESSION_KEY,))
             session[ADMIN_SESSION_KEY] = True
             session.permanent = False  # Session expires when browser closes
             
@@ -349,7 +352,7 @@ def admin_login():
 @admin_bp.route('/logout')
 def admin_logout():
     """Admin logout"""
-    session.pop(ADMIN_SESSION_KEY, None)
+    clear_auth_session(preserve_keys=(USER_SESSION_KEY,))
     flash("Logged out from admin panel", "info")
     return redirect(url_for('admin.admin_login'))
 

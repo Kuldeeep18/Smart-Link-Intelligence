@@ -10,8 +10,13 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash,
 from werkzeug.security import generate_password_hash, check_password_hash
 from database import query_db, execute_db, get_user_preferences
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
-from config import USER_SESSION_KEY
-from utils import send_email, validate_password_strength
+from config import ADMIN_SESSION_KEY, USER_SESSION_KEY
+from utils import (
+    clear_auth_session,
+    rotate_auth_session,
+    send_email,
+    validate_password_strength,
+)
 
 auth_bp = Blueprint('auth', __name__)
 
@@ -169,7 +174,8 @@ def signup():
                 html_content=html_content
             )
 
-            # Log the user in automatically
+            # Log the user in automatically with a rotated session
+            rotate_auth_session(preserve_keys=(ADMIN_SESSION_KEY,))
             session[USER_SESSION_KEY] = user["id"]
             
             # Track user registration activity
@@ -299,39 +305,29 @@ def login():
             # Login with email
             email = username_or_email.lower()
             user = query_db("SELECT * FROM users WHERE email = ?", [email], one=True)
-            if not user:
-                record_auth_failure("login", username_or_email)
-                flash("No account found with this email address", "danger")
-                return render_template("login.html")
         else:
             # Login with username
             username = username_or_email.lower()
             user = query_db("SELECT * FROM users WHERE username = ?", [username], one=True)
-            if not user:
-                record_auth_failure("login", username_or_email)
-                flash("No account found with this username", "danger")
-                return render_template("login.html")
 
-        # Validate password
-        if not check_password_hash(user["password_hash"], password):
+        # Validate credentials with a single generic error to prevent user enumeration
+        if not user or not check_password_hash(user["password_hash"], password):
             record_auth_failure("login", username_or_email)
-            flash("Incorrect password", "danger")
+            flash("Invalid username/email or password", "danger")
             return render_template("login.html")
 
         # Login successful
         clear_auth_account("login", username_or_email, user["username"], user["email"])
+        rotate_auth_session(preserve_keys=(ADMIN_SESSION_KEY,))
         session[USER_SESSION_KEY] = user["id"]
         
         # Track user login activity
         from admin_panel import track_user_activity
         track_user_activity(user["id"], "login", f"User logged in: {user['username']}")
         
-        # Handle remember me functionality (extend session)
+        # Handle remember me functionality (uses PERMANENT_SESSION_LIFETIME from config.py)
         if remember_me:
             session.permanent = True
-            # Set session to last 30 days if remember me is checked
-            from flask import current_app
-            current_app.permanent_session_lifetime = timedelta(days=30)
         
         flash(f"Welcome back, {user['username']}!", "success")
         return redirect(url_for("main.index"))
@@ -342,7 +338,7 @@ def login():
 @auth_bp.route("/logout")
 def logout():
     """User logout"""
-    session.pop(USER_SESSION_KEY, None)
+    clear_auth_session(preserve_keys=(ADMIN_SESSION_KEY,))
     flash("Logged out", "info")
     return redirect(url_for("auth.login"))
 

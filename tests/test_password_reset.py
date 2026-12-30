@@ -165,7 +165,7 @@ class TestPasswordReset(unittest.TestCase):
         )
 
         self.assertEqual(old_login.status_code, 200)
-        self.assertIn(b"Incorrect password", old_login.data)
+        self.assertIn(b"Invalid username/email or password", old_login.data)
 
         # New password must work
         new_login = self.client.post(
