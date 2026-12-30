@@ -13,6 +13,7 @@ import admin_panel
 import app as app_module
 import config
 import database
+from routes.links import _clean_preview_text
 from utils import utcnow
 from werkzeug.security import generate_password_hash
 
@@ -124,6 +125,34 @@ class PauseAndEditLinkTests(unittest.TestCase):
         payload = {"id": link_id, "primary_url": "https://example.com/primary"}
         payload.update(fields)
         return self.client.post("/update-link", json=payload)
+
+    def test_clean_preview_text_removes_controls_and_preserves_text(self):
+        cleaned, error = _clean_preview_text("  Café\u0000\u0007 line 1\nline 2\t  ", 1000, "Preview description")
+
+        self.assertIsNone(error)
+        self.assertEqual(cleaned, "Café line 1\nline 2")
+
+    def test_clean_preview_text_preserves_exact_length_and_rejects_excess(self):
+        self.assertEqual(_clean_preview_text("x" * 200, 200, "Preview title"), ("x" * 200, None))
+        self.assertEqual(
+            _clean_preview_text("x" * 1000, 1000, "Preview description"),
+            ("x" * 1000, None),
+        )
+        self.assertEqual(
+            _clean_preview_text("x" * 201, 200, "Preview title")[1],
+            "Preview title must be at most 200 characters",
+        )
+        self.assertEqual(
+            _clean_preview_text("x" * 1001, 1000, "Preview description")[1],
+            "Preview description must be at most 1000 characters",
+        )
+
+    def test_clean_preview_text_rejects_non_string_and_preserves_none(self):
+        self.assertEqual(_clean_preview_text(None, 200, "Preview title"), (None, None))
+        self.assertEqual(
+            _clean_preview_text(["title"], 200, "Preview title"),
+            (None, "Preview title must be text"),
+        )
 
     # -- toggle: ownership / auth -----------------------------------------
     def test_toggle_requires_login(self):
@@ -338,6 +367,43 @@ class PauseAndEditLinkTests(unittest.TestCase):
         self.assertIsNone(row["preview_title"])
         self.assertIsNone(row["preview_description"])
         self.assertIsNone(row["preview_image"])
+
+    def test_update_sanitizes_and_validates_preview_fields(self):
+        link_id = self._add_link("edtext", preview_title="Original", preview_description="Original description")
+        self._login(self.alice, "alice")
+
+        response = self._update(
+            link_id,
+            preview_title=" Café\u0000 title ",
+            preview_description="Line one\nLine two\u0007",
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+        row = self._link(link_id)
+        self.assertEqual(row["preview_title"], "Café title")
+        self.assertEqual(row["preview_description"], "Line one\nLine two")
+
+        for field, value in (
+            ("preview_title", "x" * 201),
+            ("preview_description", "x" * 1001),
+        ):
+            response = self._update(link_id, **{field: value})
+            self.assertEqual(response.status_code, 400, response.get_json())
+        row = self._link(link_id)
+        self.assertEqual(row["preview_title"], "Café title")
+        self.assertEqual(row["preview_description"], "Line one\nLine two")
+
+    def test_edit_preview_fields_have_matching_maxlength_attributes(self):
+        link_id = self._add_link("edmaxlength")
+        self._login(self.alice, "alice")
+
+        html = self.client.get("/analytics-overview").get_data(as_text=True)
+
+        self.assertIn('id="editPreviewTitle" maxlength="200"', html)
+        self.assertRegex(html, r'id="editPreviewDescription" rows="2" maxlength="1000"')
+
+        create_html = self.client.get("/dashboard").get_data(as_text=True)
+        self.assertRegex(create_html, r'name="preview_title"[^>]*maxlength="200"')
+        self.assertRegex(create_html, r'name="preview_description"[^>]*maxlength="1000"')
 
     def test_update_without_new_fields_keeps_existing_metadata(self):
         link_id = self._add_link("ed2", preview_title="Keep", expires_at="2030-01-01T00:00:00")
