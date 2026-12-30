@@ -136,6 +136,15 @@ Admins can also trigger the same maintenance action with an authenticated, CSRF-
 
 ---
 
+## Running Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+Tests use temporary SQLite databases, so your `smart_links.db` is not touched.
+
 ## 🧭 Where Contributors Should Start
 
 If this is your first time contributing to Smart Link Intelligence:

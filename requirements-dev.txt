@@ -1,0 +1,3 @@
+-r requirements.txt
+pytest
+tzdata; sys_platform == "win32"

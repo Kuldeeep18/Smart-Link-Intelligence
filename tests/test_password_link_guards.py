@@ -123,20 +123,19 @@ class PasswordLinkGuardTests(unittest.TestCase):
         past = (utcnow() - timedelta(days=1)).isoformat()
         self._add_link("expired1", expires_at=past)
         resp = self.client.get("/r/expired1")
-        self.assertEqual(resp.status_code, 302)
-        self.assertNotIn("/p/expired1", resp.headers["Location"])
-        self.assertTrue(any("expired" in m for m in self._flashes()))
+        self.assertEqual(resp.status_code, 410)
+        self.assertIn(b"expired", resp.data)
 
     def test_expired_password_link_expires_on_password_page_get_and_post(self):
         past = (utcnow() - timedelta(days=1)).isoformat()
         link_id = self._add_link("expired2", expires_at=past)
         page = self.client.get("/p/expired2")
-        self.assertEqual(page.status_code, 302)
+        self.assertEqual(page.status_code, 410)
         self.assertNotIn(b"password protected", page.data)
         unlocked = self._unlock("expired2")
-        self.assertEqual(unlocked.status_code, 302)
-        self.assertNotIn("example.com", unlocked.headers["Location"])
-        self.assertTrue(any("expired" in m for m in self._flashes()))
+        self.assertEqual(unlocked.status_code, 410)
+        self.assertNotIn(b"example.com", unlocked.data)
+        self.assertIn(b"expired", unlocked.data)
         conn = sqlite3.connect(self.db_path)
         visits = conn.execute("SELECT COUNT(*) FROM visits WHERE link_id = ?", (link_id,)).fetchone()[0]
         conn.close()
@@ -152,10 +151,10 @@ class PasswordLinkGuardTests(unittest.TestCase):
         link_id = self._add_link("capped", max_clicks=1)
         self._add_visit(link_id)
         page = self.client.get("/p/capped")
-        self.assertEqual(page.status_code, 302)
+        self.assertEqual(page.status_code, 410)
         unlocked = self._unlock("capped")
-        self.assertNotIn("example.com", unlocked.headers["Location"])
-        self.assertTrue(any("click limit" in m for m in self._flashes()))
+        self.assertNotIn(b"example.com", unlocked.data)
+        self.assertIn(b"click limit", unlocked.data)
 
     # -- behavior rules ----------------------------------------------------
     def test_password_link_uses_its_own_behavior_rule(self):
@@ -268,7 +267,8 @@ class PasswordLinkGuardTests(unittest.TestCase):
 
         resp = self.client.post("/p/hotpass?direct=true", data={"password": PASSWORD}, headers=UA)
         self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp.headers["Location"], "https://example.com/returning")
+        # A brand-new session stays Curious despite 9 visits from other sessions (#202).
+        self.assertEqual(resp.headers["Location"], "https://example.com/primary")
 
         conn = sqlite3.connect(self.db_path)
         row = conn.execute(
@@ -301,9 +301,9 @@ class PasswordLinkGuardTests(unittest.TestCase):
         conn.close()
 
         resp = self.client.post("/p/killpass?direct=true", data={"password": PASSWORD}, headers=UA)
-        self.assertEqual(resp.status_code, 302)
-        self.assertNotIn("example.com", resp.headers["Location"])
-        self.assertTrue(any("inactive" in m.lower() for m in self._flashes()))
+        self.assertEqual(resp.status_code, 410)
+        self.assertNotIn(b"example.com", resp.data)
+        self.assertIn(b"no longer active", resp.data)
 
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row

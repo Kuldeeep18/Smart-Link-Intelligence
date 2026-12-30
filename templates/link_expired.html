@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Link Unavailable - Smart Link Intelligence</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body>
+<div class="container mt-5">
+    <div class="row justify-content-center">
+        <div class="col-md-8 col-lg-6">
+            <div class="card border-secondary shadow-sm">
+                <div class="card-header bg-secondary text-white text-center">
+                    <h1 class="h4 mb-0">Link Unavailable</h1>
+                </div>
+                <div class="card-body text-center">
+                    <h2 class="h5 card-title">{{ reason }}</h2>
+                    <p class="card-text text-muted">
+                        This short link is no longer redirecting visitors.
+                    </p>
+                    <a href="{{ url_for('main.landing') }}" class="btn btn-outline-secondary rounded-pill px-4 mt-2">
+                        Go to homepage
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>

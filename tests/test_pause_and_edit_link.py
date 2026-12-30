@@ -428,8 +428,8 @@ class PauseAndEditLinkTests(unittest.TestCase):
         past = (utcnow() - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
         self.assertEqual(self._update(link_id, expires_at=past).status_code, 200)
         resp = self.client.get("/r/ed8?direct=true", headers=UA)
-        self.assertEqual(resp.status_code, 302)
-        self.assertNotEqual(resp.headers["Location"], "https://example.com/primary")
+        self.assertEqual(resp.status_code, 410)
+        self.assertIn(b"expired", resp.data)
 
     def test_update_extended_fields_still_checks_ownership(self):
         link_id = self._add_link("ed9", preview_title="Alice")

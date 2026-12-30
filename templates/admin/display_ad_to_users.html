@@ -289,7 +289,7 @@
         const checkedBoxes = document.querySelectorAll('input[name="user_ids"]:checked');
         if (checkedBoxes.length === 0) {
             e.preventDefault();
-            alert('Please select at least one user to display this ad to.');
+            showToast('Please select at least one user to display this ad to.', 'error');
             return false;
         }
     });

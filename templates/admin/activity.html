@@ -18,11 +18,9 @@
             <div class="col-md-4">
                 <select class="form-select" name="activity">
                     <option value="">All Activities</option>
-                    <option value="login" {{ 'selected' if activity_filter == 'login' }}>Login</option>
-                    <option value="create_link" {{ 'selected' if activity_filter == 'create_link' }}>Create Link</option>
-                    <option value="view_analytics" {{ 'selected' if activity_filter == 'view_analytics' }}>View Analytics</option>
-                    <option value="create_ad" {{ 'selected' if activity_filter == 'create_ad' }}>Create Ad</option>
-                    <option value="upgrade" {{ 'selected' if activity_filter == 'upgrade' }}>Upgrade</option>
+                    {% for act_type in activity_types %}
+                    <option value="{{ act_type }}" {{ 'selected' if activity_filter == act_type }}>{{ act_type|replace('_', ' ')|title }}</option>
+                    {% endfor %}
                 </select>
             </div>
             <div class="col-md-4">
@@ -236,13 +234,54 @@ function toggleAutoRefresh() {
 }
 
 function refreshActivity() {
-    // Update last update time
-    const now = new Date();
-    document.getElementById('lastUpdate').textContent = 
-        'Last updated: ' + now.toLocaleTimeString();
-    
-    // In a real implementation, you would fetch new activities via AJAX
-    // For now, we'll just update the timestamp
+    fetch('/admin/api/activities/recent?limit=50')
+        .then((response) => response.json())
+        .then((data) => {
+            if (!data || !data.success || !Array.isArray(data.activities)) {
+                return;
+            }
+            const tbody = document.querySelector('table tbody');
+            if (!tbody) {
+                return;
+            }
+            tbody.replaceChildren();
+            data.activities.forEach((act) => {
+                const tr = document.createElement('tr');
+
+                const tdUser = document.createElement('td');
+                const userStrong = document.createElement('strong');
+                userStrong.textContent = act.username || 'Unknown';
+                tdUser.appendChild(userStrong);
+                tr.appendChild(tdUser);
+
+                const tdType = document.createElement('td');
+                const badge = document.createElement('span');
+                badge.className = 'badge bg-' + getActivityBadgeColor(act.activity_type);
+                badge.textContent = String(act.activity_type || '').replace(/_/g, ' ');
+                tdType.appendChild(badge);
+                tr.appendChild(tdType);
+
+                const tdDetails = document.createElement('td');
+                tdDetails.textContent = act.details || '';
+                tr.appendChild(tdDetails);
+
+                const tdIp = document.createElement('td');
+                const ipCode = document.createElement('code');
+                ipCode.textContent = act.ip_address || 'N/A';
+                tdIp.appendChild(ipCode);
+                tr.appendChild(tdIp);
+
+                const tdTime = document.createElement('td');
+                tdTime.textContent = act.timestamp ? String(act.timestamp).slice(0, 19) : '';
+                tr.appendChild(tdTime);
+
+                tbody.appendChild(tr);
+            });
+            const now = new Date();
+            document.getElementById('lastUpdate').textContent =
+                'Last updated: ' + now.toLocaleTimeString();
+        })
+        .catch(() => {});
 }
 
 // Helper functions for activity styling (these would normally be Jinja2 filters)

@@ -42,10 +42,8 @@ class MaxClicksRedirectTests(unittest.TestCase):
         self.assertNotIn(b"click limit", resp.data)
         self._add_visit()
         resp = self.client.get("/r/cap2?direct=true")
-        self.assertEqual(resp.status_code, 302)
-        with self.client.session_transaction() as sess:
-            flashes = [msg for _, msg in sess.get("_flashes", [])]
-        self.assertTrue(any("click limit" in msg for msg in flashes))
+        self.assertEqual(resp.status_code, 410)
+        self.assertIn(b"click limit", resp.data)
 
 if __name__ == "__main__":
     unittest.main()

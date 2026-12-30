@@ -154,8 +154,8 @@ class AdsInterstitialAndExcelExportSecurityTests(unittest.TestCase):
     def test_ads_rejects_external_open_redirect_target(self):
         with patch.object(admin_panel, "track_ad_impression") as track_mock:
             resp = self.client.get("/ads/demo1?target=https://evil.example/phish")
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp.location, "/dashboard")
+        self.assertEqual(resp.status_code, 410)
+        self.assertIn(b"unavailable", resp.data)
         self.assertNotIn(b"evil.example", resp.data)
         track_mock.assert_not_called()
 
@@ -163,8 +163,8 @@ class AdsInterstitialAndExcelExportSecurityTests(unittest.TestCase):
         resp = self.client.get(
             f"/ads/demo1?target={quote('https://other.example.com/dest', safe='')}"
         )
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp.location, "/dashboard")
+        self.assertEqual(resp.status_code, 410)
+        self.assertIn(b"unavailable", resp.data)
 
     def test_ads_rejects_xss_and_non_http_targets(self):
         payloads = [
@@ -177,16 +177,16 @@ class AdsInterstitialAndExcelExportSecurityTests(unittest.TestCase):
         for payload in payloads:
             with self.subTest(payload=payload):
                 resp = self.client.get(f"/ads/demo1?target={quote(payload, safe='')}")
-                self.assertEqual(resp.status_code, 302)
-                self.assertEqual(resp.location, "/dashboard")
+                self.assertEqual(resp.status_code, 410)
+                self.assertIn(b"unavailable", resp.data)
                 self.assertNotIn(b"alert(1)", resp.data)
 
     def test_ads_rejects_non_http_scheme_even_if_stored_on_link(self):
         resp = self.client.get(
             f"/ads/badscheme?target={quote('javascript:alert(1)', safe='')}"
         )
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(resp.location, "/dashboard")
+        self.assertEqual(resp.status_code, 410)
+        self.assertIn(b"unavailable", resp.data)
 
     # --- Excel HTML export escaping tests ---
 

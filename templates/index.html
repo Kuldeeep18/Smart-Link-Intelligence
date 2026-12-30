@@ -102,6 +102,35 @@
                 <div class="form-text">Enter the full URL you want to shorten and track</div>
               </div>
 
+              <div class="col-12">
+                <button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse"
+                  data-bs-target="#utmBuilderCollapse" aria-expanded="false" aria-controls="utmBuilderCollapse">
+                  <i class="bi bi-sliders me-1"></i>UTM Campaign Builder (Optional)
+                </button>
+                <div class="collapse mt-2" id="utmBuilderCollapse">
+                  <div class="card card-body bg-light border">
+                    <div class="row g-2">
+                      <div class="col-md-4">
+                        <label for="utmSource" class="form-label small fw-semibold mb-1">utm_source</label>
+                        <input type="text" id="utmSource" class="form-control form-control-sm" placeholder="e.g. newsletter" maxlength="100">
+                      </div>
+                      <div class="col-md-4">
+                        <label for="utmMedium" class="form-label small fw-semibold mb-1">utm_medium</label>
+                        <input type="text" id="utmMedium" class="form-control form-control-sm" placeholder="e.g. email" maxlength="100">
+                      </div>
+                      <div class="col-md-4">
+                        <label for="utmCampaign" class="form-label small fw-semibold mb-1">utm_campaign</label>
+                        <input type="text" id="utmCampaign" class="form-control form-control-sm" placeholder="e.g. spring_launch" maxlength="100">
+                      </div>
+                    </div>
+                    <div class="d-flex justify-content-between align-items-center mt-2">
+                      <small class="text-muted">Non-empty UTM parameters are safely appended on submit.</small>
+                      <button type="button" id="applyUtmBtn" class="btn btn-sm btn-outline-primary">Apply to URL</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div class="col-md-6">
                 <label for="customAlias" class="form-label fw-semibold">
                   <i class="bi bi-tag me-1"></i>Custom Alias{% if preferences.auto_generate_codes %} (Optional){% else %} <span class="text-danger">*</span>{% endif %}
@@ -928,6 +957,41 @@
     if (urlInput) {
       urlInput.addEventListener('input', updateLinkLivePreview);
       urlInput.addEventListener('change', updateLinkLivePreview);
+    }
+
+    function applyUtmParameters() {
+      if (!urlInput) return;
+      const raw = (urlInput.value || '').trim();
+      if (!raw) return;
+      const utmFields = [
+        ['utm_source', document.getElementById('utmSource')],
+        ['utm_medium', document.getElementById('utmMedium')],
+        ['utm_campaign', document.getElementById('utmCampaign')]
+      ];
+      const hasAny = utmFields.some(([, el]) => el && el.value.trim() !== '');
+      if (!hasAny) return;
+      try {
+        const parsed = new URL(raw);
+        utmFields.forEach(([key, el]) => {
+          const val = el ? el.value.trim() : '';
+          if (val) {
+            parsed.searchParams.set(key, val);
+          }
+        });
+        urlInput.value = parsed.toString();
+        updateLinkLivePreview();
+      } catch (e) {
+        // Leave invalid URLs for native form validation
+      }
+    }
+
+    const applyUtmBtn = document.getElementById('applyUtmBtn');
+    if (applyUtmBtn) {
+      applyUtmBtn.addEventListener('click', applyUtmParameters);
+    }
+    const linkCreateForm = document.getElementById('linkCreateForm');
+    if (linkCreateForm) {
+      linkCreateForm.addEventListener('submit', applyUtmParameters);
     }
     if (aliasInput) {
       aliasInput.addEventListener('input', updateLinkLivePreview);

@@ -51,7 +51,7 @@
                                         for="user_{{ user.id }}">
                                         <span>{{ user.username }}</span>
                                         <small class="badge bg-secondary-subtle text-secondary border">
-                                            {{ user.membership_tier|title if user.membership_tier else 'Free' }}
+                                            {{ user.effective_tier|replace('_', ' ')|title if user.effective_tier else 'Free' }}
                                         </small>
                                     </label>
                                 </div>

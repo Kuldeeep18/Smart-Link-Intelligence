@@ -29,6 +29,7 @@ from utils import (
     get_client_ip, hash_value, detect_region, detect_device,
     get_detailed_location, parse_browser, parse_os, get_isp_info,
     classify_behavior, detect_suspicious, decide_target, evaluate_state,
+    evaluate_state_with_reason,
     trust_score, attention_decay, country_to_continent, normalize_isp,
     sanitize_csv_cell, escape_like_pattern, get_effective_tier,
     is_valid_http_url as _is_valid_http_url,
@@ -241,10 +242,10 @@ def _evaluate_and_persist_state(link, now, ddos_rules) -> str:
     if _link_is_paused(link):
         return link["state"]
 
-    new_state = evaluate_state(link["id"], now, ddos_rules)
+    new_state, reason = evaluate_state_with_reason(link["id"], now, ddos_rules)
     if new_state != link["state"]:
-        if new_state == "Inactive":
-            # Mark as auto-disabled so DDoS recovery works consistent with state
+        if new_state == "Inactive" and reason == "kill_switch":
+            # Only security kill-switch triggers auto-disable and DDoS protection level 5
             execute_db(
                 "UPDATE links SET state = ?, auto_disabled = 1, protection_level = 5, ddos_detected_at = ? WHERE id = ?",
                 [new_state, now.isoformat(), link["id"]],
@@ -380,19 +381,24 @@ def create():
     preview_title = data.get("preview_title", "").strip() or None
     preview_description = data.get("preview_description", "").strip() or None
     
+    uploaded_preview_path = None
     if "preview_image" in request.files:
         file = request.files["preview_image"]
         if file and file.filename:
             filename = file.filename
-            if '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS:
-                ext = filename.rsplit('.', 1)[1].lower()
-                clean_code = secure_filename(code) if code else "preview"
-                unique_filename = f"preview_{clean_code}_{int(datetime.now().timestamp())}.{ext}"
-                os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-                file_path = os.path.join(UPLOAD_FOLDER, unique_filename)
-                file.save(file_path)
-                preview_image = unique_filename
-    
+            if '.' not in filename or filename.rsplit('.', 1)[1].lower() not in ALLOWED_EXTENSIONS:
+                allowed = ", ".join(sorted(ALLOWED_EXTENSIONS))
+                flash(f"Invalid preview image type. Allowed types: {allowed}", "danger")
+                return redirect(url_for("main.index"))
+            ext = filename.rsplit('.', 1)[1].lower()
+            clean_code = secure_filename(code) if code else "preview"
+            unique_filename = f"preview_{clean_code}_{int(datetime.now().timestamp())}.{ext}"
+            upload_folder = current_app.config.get("UPLOAD_FOLDER") or UPLOAD_FOLDER
+            os.makedirs(upload_folder, exist_ok=True)
+            uploaded_preview_path = os.path.join(upload_folder, unique_filename)
+            file.save(uploaded_preview_path)
+            preview_image = unique_filename
+
     # Fallback to preview_image_url if no file was uploaded
     if not preview_image and data.get("preview_image_url"):
         cleaned_preview, preview_error = _clean_preview_image(data.get("preview_image_url"))
@@ -432,9 +438,13 @@ def create():
             ],
         )
     except sqlite3.IntegrityError as e:
+        if uploaded_preview_path and os.path.isfile(uploaded_preview_path):
+            os.remove(uploaded_preview_path)
         flash(f"Database Integrity Error: {str(e)}", "danger")
         return redirect(url_for("main.index"))
     except Exception as e:
+        if uploaded_preview_path and os.path.isfile(uploaded_preview_path):
+            os.remove(uploaded_preview_path)
         import traceback
         traceback.print_exc()
         flash(f"An unexpected error occurred: {str(e)}", "danger")
@@ -605,8 +615,20 @@ def _link_paused_response(link):
     return None
 
 
+def _parse_utc_naive(value):
+    """Parse an ISO timestamp into naive UTC. Accepts Z and numeric offsets."""
+    if not value:
+        return None
+    return parse_visit_timestamp(str(value).strip())
+
+
+def _link_unavailable_response(reason):
+    """Show a public 410 page instead of sending anonymous visitors to login."""
+    return render_template("link_expired.html", reason=reason), 410
+
+
 def _link_expiry_response(link):
-    """Return a redirect response if the link has expired or hit its click cap, else None.
+    """Return a 410 response if the link has expired or hit its click cap, else None.
 
     Shared by redirect_link() and password_protected() so password-protected links
     expire exactly like regular links.
@@ -614,10 +636,9 @@ def _link_expiry_response(link):
     # Check Expiration
     if link["expires_at"]:
         try:
-            expires_at = datetime.fromisoformat(link["expires_at"])
-            if utcnow() > expires_at:
-                flash("This link has expired.", "warning")
-                return redirect(url_for("main.landing"))
+            expires_at = _parse_utc_naive(link["expires_at"])
+            if expires_at is not None and utcnow() > expires_at:
+                return _link_unavailable_response("This link has expired.")
         except ValueError:
             pass  # Invalid date format, ignore
 
@@ -629,8 +650,7 @@ def _link_expiry_response(link):
             [link["id"]], one=True,
         )["count"]
         if click_count >= max_clicks:
-            flash("This link has reached its click limit and has expired.", "warning")
-            return redirect(url_for("main.landing"))
+            return _link_unavailable_response("This link has reached its click limit and has expired.")
 
     return None
 
@@ -764,6 +784,9 @@ def redirect_link(code):
     if ddos_response is not None:
         return ddos_response
 
+    if link["state"] == "Inactive":
+        return _link_unavailable_response("This link is no longer active.")
+
     sess_id = ensure_session()
     user_agent = request.headers.get("User-Agent", "unknown")[:255]
     
@@ -801,25 +824,46 @@ def redirect_link(code):
     
     # Get behavior rule settings (separate from security profile)
     behavior_rule = _get_link_behavior_rule(link)
-    
-    behavior, per_session_count = classify_behavior(link["id"], sess_id, visits, now, dict(behavior_rule) if behavior_rule else None)
+    behavior_rule_dict = dict(behavior_rule) if behavior_rule else None
+    visitor_visit_limit = max(int((behavior_rule_dict or {}).get("interested_threshold") or 2), 20)
+    visitor_visits = query_db(
+        """
+        SELECT ts, session_id FROM visits
+        WHERE link_id = ? AND session_id = ?
+        ORDER BY ts DESC
+        LIMIT ?
+        """,
+        [link["id"], sess_id, visitor_visit_limit],
+    )
+
+    behavior, per_session_count = classify_behavior(
+        link["id"],
+        sess_id,
+        visitor_visits,
+        now,
+        behavior_rule_dict,
+        include_current=True,
+    )
     suspicious = detect_suspicious(visits, now, ip_hash, ddos_rules)
     target_url = decide_target(link, behavior, per_session_count)
 
-    # Bot Detection - Filter out preview bots to prevent double counting
+    # Bot Detection - Filter out preview bots to prevent double counting.
+    # Explicit ?preview=1 requests are previews too: they must not log a
+    # visit, consume max_clicks, or advance link state (#206).
     is_bot = is_preview_bot(user_agent)
-    
+    is_preview = is_bot or request.args.get('preview') == '1'
+
     # DEBUG: Print to console to verify (will show in server logs)
-    if is_bot:
-        print(f"DEBUG: Bot detected! UA='{user_agent}' -> IGNORING visit.")
+    if is_preview:
+        print(f"DEBUG: Preview/bot detected! UA='{user_agent}' -> IGNORING visit.")
     else:
         print(f"DEBUG: Real User? UA='{user_agent}' -> LOGGING visit.")
 
-    if not is_bot and _link_is_paused(link):
+    if not is_preview and _link_is_paused(link):
         # Defensive: a paused link is blocked before this point, but never let
         # state evaluation rewrite a manual pause.
         new_state = link["state"]
-    elif not is_bot:
+    elif not is_preview:
         execute_db(
             """
             INSERT INTO visits
@@ -858,17 +902,16 @@ def redirect_link(code):
         new_state = link["state"]
 
     if new_state == "Inactive":
-        flash("Link became inactive due to decay or abnormal behavior", "warning")
-        return redirect(url_for("main.index"))
+        return _link_unavailable_response("This link is no longer active.")
 
     # Return rich Open Graph preview for crawlers (WhatsApp, Telegram, Facebook, etc.) or preview mode
-    if is_bot or request.args.get('preview') == '1':
+    if is_preview:
         preview_img = link["preview_image"] if "preview_image" in link.keys() else None
         if preview_img:
             if preview_img.startswith("http://") or preview_img.startswith("https://"):
                 og_image = preview_img
             else:
-                og_image = url_for("static", filename="uploads/" + preview_img, _external=True)
+                og_image = url_for("ads.uploaded_file", filename=preview_img, _external=True)
         else:
             # Fallback to destination domain favicon
             try:
@@ -940,13 +983,11 @@ def show_ads(code):
     
     target_url = request.args.get('target')
     if not target_url:
-        flash("Invalid redirect target", "danger")
-        return redirect(url_for("main.index"))
+        return _link_unavailable_response("This link is unavailable.")
     
     link = query_db("SELECT * FROM links WHERE code = ?", [code], one=True)
     if not link:
-        flash("Link not found", "danger")
-        return redirect(url_for("main.index"))
+        abort(404)
 
     # A paused link must not continue through the ads interstitial (#61)
     paused_response = _link_paused_response(link)
@@ -956,8 +997,7 @@ def show_ads(code):
     # Prevent open redirects and reflected XSS by allowing only this link's
     # configured http(s) destinations (#18).
     if not _is_valid_http_url(target_url) or target_url not in _get_allowed_link_targets(link):
-        flash("Invalid redirect target", "danger")
-        return redirect(url_for("main.index"))
+        return _link_unavailable_response("This link is unavailable.")
 
     # Get active ads
     ads_data = query_db(
@@ -1051,6 +1091,9 @@ def password_protected(code):
         if ddos_response is not None:
             return ddos_response
 
+        if link["state"] == "Inactive":
+            return _link_unavailable_response("This link is no longer active.")
+
         if request.method == "POST":
             from rate_limiter import (
                 clear_auth_account,
@@ -1100,12 +1143,30 @@ def password_protected(code):
                 
                 # Get behavior rule settings: the link's own rule, else the owner's default
                 behavior_rule = _get_link_behavior_rule(link)
+                behavior_rule_dict = dict(behavior_rule) if behavior_rule else None
+                visitor_visit_limit = max(int((behavior_rule_dict or {}).get("interested_threshold") or 2), 20)
+                visitor_visits = query_db(
+                    """
+                    SELECT ts, session_id FROM visits
+                    WHERE link_id = ? AND session_id = ?
+                    ORDER BY ts DESC
+                    LIMIT ?
+                    """,
+                    [link["id"], sess_id, visitor_visit_limit],
+                )
 
                 from ddos_protection import DDoSProtection
                 ddos_protection = current_app.extensions.setdefault("ddos", DDoSProtection(DATABASE))
                 ddos_rules = ddos_protection.get_link_rules(link["id"])
 
-                behavior, per_session_count = classify_behavior(link["id"], sess_id, visits, now, dict(behavior_rule) if behavior_rule else None)
+                behavior, per_session_count = classify_behavior(
+                    link["id"],
+                    sess_id,
+                    visitor_visits,
+                    now,
+                    behavior_rule_dict,
+                    include_current=True,
+                )
                 suspicious = detect_suspicious(visits, now, ip_hash, ddos_rules)
                 target_url = decide_target(link, behavior, per_session_count)
                 
@@ -1160,8 +1221,7 @@ def password_protected(code):
                     new_state = link["state"]
 
                 if new_state == "Inactive":
-                    flash("Link became inactive due to decay or abnormal behavior", "warning")
-                    return redirect(url_for("main.index"))
+                    return _link_unavailable_response("This link is no longer active.")
 
                 flash("Password verified successfully!", "success")
                 
@@ -1342,7 +1402,9 @@ def bulk_delete_links():
     if error:
         return jsonify({"success": False, "message": error}), 400
 
-    owned_links = _fetch_owned_links(link_ids, g.user["id"], columns="id, code")
+    owned_links = _fetch_owned_links(
+        link_ids, g.user["id"], columns="id, code, preview_image"
+    )
     if not owned_links:
         return jsonify({
             "success": False,
@@ -1369,6 +1431,9 @@ def bulk_delete_links():
     except Exception:
         db.rollback()
         return jsonify({"success": False, "message": "Failed to delete selected links"}), 500
+
+    for preview_image in {row["preview_image"] for row in owned_links}:
+        _cleanup_unused_preview_image(preview_image)
 
     track_user_activity(
         g.user["id"],
@@ -1743,7 +1808,7 @@ def update_link():
         
         # Verify ownership
         link = query_db(
-            "SELECT user_id, code, primary_url, behavior_rule, password_hash FROM links WHERE id = ?",
+            "SELECT user_id, code, primary_url, behavior_rule, password_hash, preview_image FROM links WHERE id = ?",
             [link_id],
             one=True,
         )
@@ -1823,6 +1888,7 @@ def update_link():
                 update_fields.append(f"{column} = ?")
                 update_values.append(cleaned)
 
+        preview_image_changed = False
         if "preview_image" in data or "preview_image_url" in data:
             raw_image = data.get("preview_image") if "preview_image" in data else data.get("preview_image_url")
             cleaned, error = _clean_preview_image(raw_image)
@@ -1830,6 +1896,7 @@ def update_link():
                 return jsonify({"success": False, "message": error}), 400
             update_fields.append("preview_image = ?")
             update_values.append(cleaned)
+            preview_image_changed = cleaned != link["preview_image"]
 
         if "behavior_rule_id" in data:
             rule_id, error = _parse_optional_id(data.get("behavior_rule_id"), "behavior rule")
@@ -1878,7 +1945,10 @@ def update_link():
             f"UPDATE links SET {', '.join(update_fields)} WHERE id = ?",
             update_values
         )
-        
+
+        if preview_image_changed:
+            _cleanup_unused_preview_image(link["preview_image"])
+
         # Track activity
         from admin_panel import track_user_activity
         track_user_activity(g.user["id"], "update_link", f"Updated link ID {link_id}")
@@ -1951,6 +2021,64 @@ def _analytics_visit_filter(user_id):
         raise BadRequest("End date is outside the supported range.") from None
     # Both supported timestamp separators sort after the YYYY-MM-DD prefix.
     return clause + " AND ts >= ? AND ts < ?", params + [start.isoformat(), end_exclusive.isoformat()]
+
+
+def _query_visit_breakdowns(link_id, retention_clause, retention_params):
+    """Aggregate top referrers, browsers, and operating systems in single SQL GROUP BY queries."""
+    referrer_rows = query_db(
+        """
+        SELECT
+            CASE
+                WHEN referrer IS NULL OR TRIM(referrer) = '' OR LOWER(TRIM(referrer)) = 'no referrer'
+                THEN 'Direct / No Referrer'
+                ELSE TRIM(referrer)
+            END as label,
+            COUNT(*) as count
+        FROM visits
+        WHERE link_id = ?{retention_clause}
+        GROUP BY label
+        ORDER BY count DESC, label ASC
+        LIMIT 10
+        """.format(retention_clause=retention_clause),
+        [link_id] + retention_params,
+    )
+    browser_rows = query_db(
+        """
+        SELECT
+            CASE
+                WHEN browser IS NULL OR TRIM(browser) = '' THEN 'Unknown'
+                ELSE TRIM(browser)
+            END as label,
+            COUNT(*) as count
+        FROM visits
+        WHERE link_id = ?{retention_clause}
+        GROUP BY label
+        ORDER BY count DESC, label ASC
+        LIMIT 10
+        """.format(retention_clause=retention_clause),
+        [link_id] + retention_params,
+    )
+    os_rows = query_db(
+        """
+        SELECT
+            CASE
+                WHEN os IS NULL OR TRIM(os) = '' THEN 'Unknown'
+                ELSE TRIM(os)
+            END as label,
+            COUNT(*) as count
+        FROM visits
+        WHERE link_id = ?{retention_clause}
+        GROUP BY label
+        ORDER BY count DESC, label ASC
+        LIMIT 10
+        """.format(retention_clause=retention_clause),
+        [link_id] + retention_params,
+    )
+    return (
+        [dict(row) for row in referrer_rows],
+        [dict(row) for row in browser_rows],
+        [dict(row) for row in os_rows],
+    )
 
 
 @links_bp.route("/links/<code>")
@@ -2265,6 +2393,10 @@ def analytics(code):
         # Create a simple list of dicts {country: "USA", count: 10}
         country_data = [{'country': row['country'], 'count': row['count']} for row in country_data_raw]
 
+        referrer_data, browser_data, os_data = _query_visit_breakdowns(
+            link["id"], retention_clause, retention_params
+        )
+
         analytics_payload = {
             "totals": {"total": total_visits, "unique_visitors": unique_visitors},
             "intent": {
@@ -2284,6 +2416,9 @@ def analytics(code):
             "cities": [dict(row) for row in city_data],
             "device": [dict(row) for row in device_data],
             "isp": [dict(row) for row in isp_data],
+            "referrer": referrer_data,
+            "browser": browser_data,
+            "os": os_data,
             "weekend_insight": weekend_insight
         }
         
@@ -2336,6 +2471,9 @@ def analytics(code):
             behavior_rule=behavior_rule,
             detailed_visitors=detailed_visitors,
             isp_data=isp_data,
+            referrer_data=referrer_data,
+            browser_data=browser_data,
+            os_data=os_data,
             is_admin=is_admin,
             security_profile=security_profile,
         )
@@ -2695,6 +2833,16 @@ def export_csv(code_id):
     # Device
     for d in device_data:
         writer.writerow(['Device', sanitize_csv_cell(d['device']), d['count']])
+
+    referrer_data, browser_data, os_data = _query_visit_breakdowns(
+        link["id"], retention_clause, retention_params
+    )
+    for r in referrer_data:
+        writer.writerow(['Referrer', sanitize_csv_cell(r['label']), r['count']])
+    for b in browser_data:
+        writer.writerow(['Browser', sanitize_csv_cell(b['label']), b['count']])
+    for o in os_data:
+        writer.writerow(['OS', sanitize_csv_cell(o['label']), o['count']])
         
     # Hourly
     for h in sorted(hour_counts):

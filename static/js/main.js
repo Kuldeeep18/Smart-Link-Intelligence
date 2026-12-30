@@ -809,6 +809,24 @@ document.addEventListener('DOMContentLoaded', function () {
             });
         }
 
+        if (Array.isArray(data.referrer)) {
+            data.referrer.forEach(r => {
+                rows.push(['Referrer', r.label, r.count]);
+            });
+        }
+
+        if (Array.isArray(data.browser)) {
+            data.browser.forEach(b => {
+                rows.push(['Browser', b.label, b.count]);
+            });
+        }
+
+        if (Array.isArray(data.os)) {
+            data.os.forEach(o => {
+                rows.push(['OS', o.label, o.count]);
+            });
+        }
+
         // Daily data
         if (Array.isArray(data.daily)) {
             data.daily.forEach(d => {
@@ -832,4 +850,86 @@ document.addEventListener('DOMContentLoaded', function () {
             window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         }
     };
+
+    // 11. Referrer, Browser, and OS Breakdowns
+    function renderBreakdownCard(canvasId, tableBodyId, items, emptyMessage, chartType) {
+        const rows = Array.isArray(items) ? items : [];
+        const tbody = document.getElementById(tableBodyId);
+        if (tbody) {
+            tbody.textContent = '';
+            if (rows.length === 0) {
+                const tr = document.createElement('tr');
+                const td = document.createElement('td');
+                td.colSpan = 2;
+                td.className = 'text-center text-muted py-2';
+                td.textContent = emptyMessage;
+                tr.appendChild(td);
+                tbody.appendChild(tr);
+            } else {
+                rows.forEach(item => {
+                    const tr = document.createElement('tr');
+                    const tdLabel = document.createElement('td');
+                    tdLabel.className = 'ps-2 text-truncate';
+                    tdLabel.style.maxWidth = '160px';
+                    tdLabel.textContent = item.label || 'Unknown';
+                    tdLabel.title = item.label || 'Unknown';
+
+                    const tdCount = document.createElement('td');
+                    tdCount.className = 'text-end pe-2 fw-bold';
+                    tdCount.textContent = String(item.count ?? 0);
+
+                    tr.appendChild(tdLabel);
+                    tr.appendChild(tdCount);
+                    tbody.appendChild(tr);
+                });
+            }
+        }
+
+        const canvas = document.getElementById(canvasId);
+        if (!canvas) return;
+        const labels = rows.length > 0 ? rows.map(r => r.label || 'Unknown') : [emptyMessage];
+        const counts = rows.length > 0 ? rows.map(r => r.count) : [1];
+        const palette = [
+            'rgba(37, 99, 235, 0.85)',
+            'rgba(14, 165, 233, 0.85)',
+            'rgba(16, 185, 129, 0.85)',
+            'rgba(245, 158, 11, 0.85)',
+            'rgba(139, 92, 246, 0.85)',
+            'rgba(239, 68, 68, 0.85)',
+            'rgba(100, 116, 139, 0.85)'
+        ];
+
+        new Chart(canvas, {
+            type: chartType,
+            data: {
+                labels: labels,
+                datasets: [{
+                    label: 'Clicks',
+                    data: counts,
+                    backgroundColor: rows.length > 0 ? palette : ['rgba(203, 213, 225, 0.6)'],
+                    borderWidth: chartType === 'doughnut' ? 2 : 0,
+                    borderColor: '#ffffff'
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                plugins: {
+                    legend: {
+                        display: chartType === 'doughnut',
+                        position: 'bottom',
+                        labels: { boxWidth: 10, padding: 8 }
+                    }
+                },
+                scales: chartType === 'bar' ? {
+                    y: { beginAtZero: true, ticks: { precision: 0 } },
+                    x: { ticks: { autoSkip: false } }
+                } : undefined
+            }
+        });
+    }
+
+    renderBreakdownCard('referrerChart', 'referrerTableBody', data.referrer, 'No referrer data yet', 'bar');
+    renderBreakdownCard('browserChart', 'browserTableBody', data.browser, 'No browser data yet', 'doughnut');
+    renderBreakdownCard('osChart', 'osTableBody', data.os, 'No OS data yet', 'doughnut');
 });

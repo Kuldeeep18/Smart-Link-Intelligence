@@ -464,13 +464,24 @@ def ddos_protection_dashboard():
         """,
         [g.user["id"]]
     )
+    total_events = query_db(
+        """
+        SELECT COUNT(*) AS total
+        FROM ddos_events de
+        JOIN links l ON de.link_id = l.id
+        WHERE l.user_id = ?
+        """,
+        [g.user["id"]],
+        one=True
+    )
     
     # Track DDoS dashboard view
     track_user_activity(g.user["id"], "view_ddos_dashboard", "Viewed DDoS protection dashboard")
     
     return render_template("ddos_protection.html", 
                          links=links_with_protection, 
-                         recent_events=recent_events)
+                         recent_events=recent_events,
+                         total_events=total_events["total"])
 
 
 @ddos_bp.route('/recover/<int:link_id>', methods=["POST"])

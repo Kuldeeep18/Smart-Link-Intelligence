@@ -16,7 +16,7 @@
                             {{ user.username[0].upper() }}
                         </div>
                         <h5>{{ user.username }}</h5>
-                        {% if user.is_premium %}
+                        {% if user.is_effective_premium %}
                         <span class="badge bg-warning text-dark">Premium User</span>
                         {% else %}
                         <span class="badge bg-secondary">Free User</span>
@@ -32,9 +32,12 @@
                                 <td><strong>Membership:</strong></td>
                                 <td>
                                     <span
-                                        class="badge bg-{{ 'warning' if user.membership_tier == 'elite_pro' else 'info' if user.membership_tier == 'elite' else 'secondary' }}">
-                                        {{ user.membership_tier or 'free' }}
+                                        class="badge bg-{{ 'warning' if effective_tier == 'elite_pro' else 'info' if effective_tier == 'elite' else 'secondary' }}">
+                                        {{ effective_tier or 'free' }}
                                     </span>
+                                    {% if user.membership_tier and user.membership_tier != 'free' and effective_tier == 'free' %}
+                                    <span class="badge bg-danger ms-1">Expired</span>
+                                    {% endif %}
                                 </td>
                             </tr>
                             <tr>
@@ -63,9 +66,9 @@
             <div class="card-body">
                 <div class="d-grid gap-2">
                     <button class="btn btn-warning"
-                        onclick="togglePremium({{ user.id }}, '{{ user.username }}', {{ user.is_premium }})">
+                        onclick="togglePremium({{ user.id }}, '{{ user.username }}', {{ 1 if user.is_effective_premium else 0 }})">
                         <i class="fas fa-crown"></i>
-                        {{ 'Remove Premium' if user.is_premium else 'Grant Premium' }}
+                        {{ 'Remove Premium' if user.is_effective_premium else 'Grant Premium' }}
                     </button>
 
                     <button class="btn btn-danger" onclick="deleteUser({{ user.id }}, '{{ user.username }}')">

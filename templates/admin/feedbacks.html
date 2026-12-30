@@ -202,14 +202,14 @@ function submitResponse(event, feedbackId) {
     .then(response => response.json())
     .then(data => {
         if (data.success) {
-            alert(data.message);
-            location.reload();
+            showToast(data.message, 'success');
+            setTimeout(() => location.reload(), 1500);
         } else {
-            alert('Error: ' + data.message);
+            showToast('Error: ' + data.message, 'error');
         }
     })
     .catch(error => {
-        alert('Error sending response: ' + error);
+        showToast('Error sending response: ' + error, 'error');
     });
 }
 
@@ -224,13 +224,14 @@ function updateStatus(feedbackId, status) {
     .then(response => response.json())
     .then(data => {
         if (data.success) {
-            location.reload();
+            showToast(data.message || 'Status updated successfully', 'success');
+            setTimeout(() => location.reload(), 1500);
         } else {
-            alert('Error: ' + data.message);
+            showToast('Error: ' + data.message, 'error');
         }
     })
     .catch(error => {
-        alert('Error updating status: ' + error);
+        showToast('Error updating status: ' + error, 'error');
     });
 }
 
@@ -242,13 +243,14 @@ function deleteFeedback(feedbackId) {
         .then(response => response.json())
         .then(data => {
             if (data.success) {
-                location.reload();
+                showToast(data.message || 'Feedback deleted successfully', 'success');
+                setTimeout(() => location.reload(), 1500);
             } else {
-                alert('Error: ' + data.message);
+                showToast('Error: ' + data.message, 'error');
             }
         })
         .catch(error => {
-            alert('Error deleting feedback: ' + error);
+            showToast('Error deleting feedback: ' + error, 'error');
         });
     }
 }

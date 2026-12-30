@@ -9,14 +9,14 @@ function deleteUser(userId, username) {
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
-                    alert(data.message);
-                    location.reload();
+                    showToast(data.message, 'success');
+                    setTimeout(() => location.reload(), 1500);
                 } else {
-                    alert('Error: ' + data.message);
+                    showToast('Error: ' + data.message, 'error');
                 }
             })
             .catch(error => {
-                alert('Error deleting user: ' + error);
+                showToast('Error deleting user: ' + error, 'error');
             });
     }
 }
@@ -33,14 +33,14 @@ function togglePremium(userId, username, currentStatus) {
             .then(response => response.json())
             .then(data => {
                 if (data.success) {
-                    alert(data.message);
-                    location.reload();
+                    showToast(data.message, 'success');
+                    setTimeout(() => location.reload(), 1500);
                 } else {
-                    alert('Error: ' + data.message);
+                    showToast('Error: ' + data.message, 'error');
                 }
             })
             .catch(error => {
-                alert('Error toggling premium: ' + error);
+                showToast('Error toggling premium: ' + error, 'error');
             });
     }
 }

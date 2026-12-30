@@ -643,8 +643,14 @@ def user_detail(user_id):
     """, [user_id], one=True)
     total_revenue = revenue_data['total'] if revenue_data['total'] else 0.0
     
+    user_dict = dict(user)
+    effective_tier = get_effective_tier(user_dict)
+    user_dict['effective_tier'] = effective_tier
+    user_dict['is_effective_premium'] = effective_tier != 'free'
+
     return render_template('admin/user_detail.html', 
-                         user=dict(user), 
+                         user=user_dict, 
+                         effective_tier=effective_tier,
                          links=[dict(row) for row in links], 
                          ads=[dict(row) for row in ads],
                          activities=[dict(row) for row in activities],
@@ -1155,7 +1161,14 @@ def broadcast():
         flash(f"Broadcast sent successfully to {target_name}", "success")
         return redirect(url_for('admin.broadcast'))
         
-    users_list = query_db("SELECT id, username, membership_tier FROM users ORDER BY username ASC")
+    users_rows = query_db(
+        "SELECT id, username, membership_tier, premium_expires_at, is_premium FROM users ORDER BY username ASC"
+    )
+    users_list = []
+    for row in users_rows:
+        user_dict = dict(row)
+        user_dict['effective_tier'] = get_effective_tier(user_dict)
+        users_list.append(user_dict)
     recent_notifications = query_db("""
         SELECT n.*, u.username as target_name
         FROM notifications n
@@ -1165,7 +1178,7 @@ def broadcast():
     """)
     
     return render_template('admin/broadcast.html', 
-                         users=[dict(row) for row in users_list],
+                         users=users_list,
                          notifications=[dict(row) for row in recent_notifications])
 @admin_bp.route('/analytics')
 @admin_required
@@ -1335,9 +1348,17 @@ def activity():
     """, params, one=True)['count']
     
     total_pages = (total_activities + per_page - 1) // per_page
+    activity_type_rows = query_db("""
+        SELECT DISTINCT activity_type
+        FROM user_activity
+        WHERE activity_type IS NOT NULL AND activity_type != ''
+        ORDER BY activity_type ASC
+    """)
+    activity_types = [row['activity_type'] for row in activity_type_rows]
     
     return render_template('admin/activity.html',
                          activities=[dict(row) for row in activities],
+                         activity_types=activity_types,
                          page=page,
                          total_pages=total_pages,
                          user_filter=user_filter,
