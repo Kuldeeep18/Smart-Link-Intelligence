@@ -331,6 +331,9 @@ def create():
         return redirect(url_for("main.index"))
 
     code = data.get("code") or generate_code()
+    if data.get("code") and not re.match(r"^[A-Za-z0-9_-]{3,32}$", code):
+        flash("Invalid code format. Use 3-32 alphanumeric characters, underscores, or hyphens.", "danger")
+        return redirect(url_for("main.index"))
     if query_db("SELECT id FROM links WHERE code = ?", [code], one=True):
         flash("Code already exists, please choose another", "danger")
         return redirect(url_for("main.index"))
@@ -354,14 +357,22 @@ def create():
     # Get behavior rule ID (optional)
     behavior_rule_id = data.get("behavior_rule_id")
     if behavior_rule_id:
-        behavior_rule_id = int(behavior_rule_id)
+        try:
+            behavior_rule_id = int(behavior_rule_id)
+        except ValueError:
+            flash("Invalid behavior rule ID", "danger")
+            behavior_rule_id = None
     else:
         behavior_rule_id = None
 
     # Get security profile ID (Elite Pro only)
     security_profile_id = data.get("security_profile_id")
     if security_profile_id and user_tier == "elite_pro":
-        security_profile_id = int(security_profile_id)
+        try:
+            security_profile_id = int(security_profile_id)
+        except ValueError:
+            flash("Invalid security profile ID", "danger")
+            security_profile_id = None
     else:
         security_profile_id = None
 
