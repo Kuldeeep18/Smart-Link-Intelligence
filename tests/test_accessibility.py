@@ -108,6 +108,9 @@ class AccessibilityTests(unittest.TestCase):
         self.assertEqual(tag, "select")
         self.assertEqual(rule["id"], "modalBehaviorRule")
         for name, label in (
+            ("primary_url", "Original URL"),
+            ("code", "Custom Alias (Optional)"),
+            ("behavior_rule", "Behavior Rule"),
             ("behavior_rule_id", "Behavior Thresholds (DDoS Protection)"),
             ("returning_url", "Returning Visitor URL"),
             ("cta_url", "CTA URL"),
@@ -152,6 +155,216 @@ class AccessibilityTests(unittest.TestCase):
             self.assertIn(f'id="{field_id}"', html)
         self.assertIn('aria-label="Close"', html)
 
+    def test_behavior_rules_have_associated_labels(self):
+        with self.client.session_transaction() as sess:
+            sess["uid"] = self.user_id
+
+        response = self.client.get("/behavior-rules")
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+        page = QuickCreateParser()
+        page.feed(html)
+
+        self.assertIn("createRuleModal", page.ids)
+        self.assertIn("editRuleModal", page.ids)
+
+        for field_id in (
+            "create_rule_name",
+            "create_returning_window",
+            "create_interested_threshold",
+            "create_engaged_threshold",
+            "edit_rule_name",
+            "edit_returning_window",
+            "edit_interested",
+            "edit_engaged",
+        ):
+            self.assertEqual(page.ids.count(field_id), 1)
+            self.assertRegex(html, rf'<label\b[^>]*\bfor="{field_id}"')
+            self.assertRegex(html, rf'<input\b[^>]*\bid="{field_id}"')
+
+
+    def test_security_profiles_have_associated_labels(self):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            """UPDATE users
+            SET membership_tier = 'elite_pro',
+                is_premium = 1,
+                premium_expires_at = datetime('now', '+30 days')
+            WHERE id = ?""",
+            (self.user_id,),
+        )
+        conn.commit()
+        conn.close()
+
+        with self.client.session_transaction() as sess:
+            sess["uid"] = self.user_id
+
+        response = self.client.get("/ddos-protection/security-profiles")
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+        page = QuickCreateParser()
+        page.feed(html)
+
+        self.assertIn("createProfileModal", page.ids)
+        self.assertIn("editProfileModal", page.ids)
+
+        for field_id in (
+            "create_profile_name",
+            "create_req_ip_min",
+            "create_req_ip_hour",
+            "create_req_link_min",
+            "create_burst_threshold",
+            "create_suspicious_threshold",
+            "create_ddos_threshold",
+            "create_rapid_click_limit",
+            "create_health_kill_switch",
+            "create_detection_window_min",
+            "edit_profile_name",
+            "edit_ip_min",
+            "edit_ip_hour",
+            "edit_link_min",
+            "edit_burst",
+            "edit_suspicious",
+            "edit_ddos",
+            "edit_rapid_click",
+            "edit_health_kill",
+            "edit_detection_window",
+        ):
+            self.assertEqual(page.ids.count(field_id), 1)
+            self.assertRegex(html, rf'<label\b[^>]*\bfor="{field_id}"')
+            self.assertRegex(html, rf'<input\b[^>]*\bid="{field_id}"')
+
+    def test_create_ad_has_associated_labels(self):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            """UPDATE users
+               SET membership_tier = 'elite_pro',
+                   is_premium = 1,
+                   premium_expires_at = datetime('now', '+30 days')
+               WHERE id = ?""",
+            (self.user_id,),
+        )
+        conn.commit()
+        conn.close()
+
+        with self.client.session_transaction() as sess:
+            sess["uid"] = self.user_id
+
+        response = self.client.get("/create-ad")
+        self.assertEqual(response.status_code, 200)
+
+        html = response.get_data(as_text=True)
+        page = QuickCreateParser()
+        page.feed(html)
+
+        self.assertIn("adForm", page.ids)
+
+        for field_id in (
+            "custom_ad",
+            "image_ad",
+            "adTitle",
+            "ctaText",
+            "adDescription",
+            "ctaUrl",
+            "adImageFile",
+            "bgColor",
+            "bgColorText",
+            "textColor",
+            "textColorText",
+            "adIcon",
+            "grid_position",
+        ):
+            self.assertEqual(page.ids.count(field_id), 1)
+            self.assertRegex(html, rf'<label\b[^>]*\bfor="{field_id}"')
+            self.assertRegex(html, rf'<(?:input|select|textarea)\b[^>]*\bid="{field_id}"')
+
+    def test_icon_only_buttons_have_accessible_names(self):
+        conn = sqlite3.connect(self.db_path)
+
+        conn.execute(
+            """UPDATE users
+            SET membership_tier = 'elite_pro',
+                is_premium = 1,
+                premium_expires_at = datetime('now', '+30 days')
+            WHERE id = ?""",
+            (self.user_id,),
+        )
+
+        conn.execute(
+            """INSERT INTO behavior_rules
+            (user_id, rule_name, is_default)
+            VALUES (?, ?, 0)""",
+            (self.user_id, "Test Rule"),
+        )
+
+        conn.execute(
+            """INSERT INTO security_profiles
+            (user_id, profile_name, is_default)
+            VALUES (?, ?, 0)""",
+            (self.user_id, "Test Profile"),
+        )
+
+        conn.execute(
+            """INSERT INTO personalized_ads
+            (user_id, title, description, cta_text, cta_url)
+            VALUES (?, ?, ?, ?, ?)""",
+            (self.user_id, "Test Ad", "Description",
+            "Click Here", "https://example.com"),
+        )
+
+        conn.commit()
+        conn.close()
+
+        with self.client.session_transaction() as sess:
+            sess["uid"] = self.user_id
+
+        for path, labels in (
+            ("/behavior-rules",
+            ("Set as Default", "Edit Rule", "Delete Rule")),
+
+            ("/ddos-protection/security-profiles",
+            ("Set as Default", "Edit Profile", "Delete Profile")),
+
+            ("/create-ad",
+            ("Toggle ad status", "Delete ad")),
+        ):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 200)
+            html = response.get_data(as_text=True)
+
+            for label in labels:
+                self.assertRegex(
+                    html, rf'<button\b[^>]*\baria-label="{label}"'
+                )
+
+    def test_analytics_visitor_row_is_keyboard_accessible(self):
+        conn = sqlite3.connect(self.db_path)
+        link_id = conn.execute("SELECT id FROM links WHERE code = 'pw123'").fetchone()[0]
+        conn.execute(
+            """INSERT INTO visits
+            (link_id, session_id, ip_hash, ts, ip_address)
+            VALUES (?, ?, ?, datetime('now'), ?)""",
+            (link_id, "sess1234", "hash1234", "127.0.0.1"),
+        )
+        conn.commit()
+        conn.close()
+
+        with self.client.session_transaction() as sess:
+            sess["uid"] = self.user_id
+
+        response = self.client.get("/links/pw123")
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+
+        self.assertRegex(html, r'<tr\b[^>]*class="visitor-row"[^>]*\btabindex="0"')
+        self.assertRegex(html, r'<tr\b[^>]*class="visitor-row"[^>]*\brole="button"')
+        self.assertRegex(html, r'<tr\b[^>]*class="visitor-row"[^>]*\bonkeydown="[^"]*Enter')
+        self.assertRegex(html, r'<tr\b[^>]*class="visitor-row"[^>]*\bonkeydown="[^"]*showVisitorModal\(this\)')
+        self.assertRegex(html, r"""<tr\b[^>]*class="visitor-row"[^>]*\bonkeydown="[^"]*event\.key\s*===\s*' '""")
+        self.assertRegex(html, r'<tr\b[^>]*class="visitor-row"[^>]*\bonkeydown="[^"]*event\.preventDefault\(\)')
+        self.assertRegex(html, r'<tr\b[^>]*class="visitor-row"[^>]*\bonclick="showVisitorModal\(this\)"')
 
 if __name__ == "__main__":
     unittest.main()

@@ -179,20 +179,22 @@
                 </div>
 
                 <div class="col-md-4">
-                  <label class="form-label fw-semibold" for="bgColorText">Background Color</label>
+                  <label class="form-label fw-semibold" for="bgColor">Background Color</label>
                   <div class="d-flex gap-2 align-items-center">
                     <input type="color" name="background_color" class="form-control form-control-color" value="#667eea"
                       id="bgColor" onchange="updatePreview()">
+                      <label for="bgColorText" class="visually-hidden">Background Color Hex Code</label>
                     <input type="text" class="form-control form-control-sm" value="#667eea" id="bgColorText"
                       onchange="syncColor('bg')" style="width: 100px;">
                   </div>
                 </div>
 
                 <div class="col-md-4">
-                  <label class="form-label fw-semibold" for="textColorText">Text Color</label>
+                  <label class="form-label fw-semibold" for="textColor">Text Color</label>
                   <div class="d-flex gap-2 align-items-center">
                     <input type="color" name="text_color" class="form-control form-control-color" value="#ffffff"
                       id="textColor" onchange="updatePreview()">
+                      <label for="textColorText" class="visually-hidden">Text Color Hex Code</label>
                     <input type="text" class="form-control form-control-sm" value="#ffffff" id="textColorText"
                       onchange="syncColor('text')" style="width: 100px;">
                   </div>
