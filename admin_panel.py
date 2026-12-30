@@ -19,8 +19,12 @@ from datetime import datetime, timedelta
 from functools import wraps
 from flask import Blueprint, render_template, request, session, redirect, url_for, flash, jsonify, Response, g, current_app
 from werkzeug.security import check_password_hash, generate_password_hash
+import config
+import database
 from config import ADMIN_SESSION_KEY, DATABASE
-from database import prune_expired_visits
+from database import connect_db, execute_db, get_db, prune_expired_visits, query_db
+
+_INITIAL_DATABASE = DATABASE
 from utils import (
     utcnow,
     escape_like_pattern,
@@ -138,27 +142,6 @@ def admin_required(f):
         return f(*args, **kwargs)
     return decorated_function
 
-def get_db():
-    """Enhanced database connection with pooling and WAL mode"""
-    if "db" not in g:
-        g.db = sqlite3.connect(DATABASE, check_same_thread=False, timeout=10.0)
-        g.db.row_factory = sqlite3.Row
-        # Enable WAL mode for better concurrent access
-        try:
-            g.db.execute("PRAGMA journal_mode=WAL")
-            g.db.execute("PRAGMA synchronous=NORMAL")
-            g.db.execute("PRAGMA cache_size=-64000")  # 64MB cache
-        except Exception as e:
-            print(f"Warning: Could not set PRAGMA settings: {e}")
-    return g.db
-
-def query_db(query: str, args=None, one=False):
-    """Execute database query"""
-    cur = get_db().execute(query, args or [])
-    rows = cur.fetchall()
-    cur.close()
-    return (rows[0] if rows else None) if one else rows
-
 def _parse_positive_int(raw, default):
     """Parse an integer >= 1, returning default on non-numeric input or clamping < 1."""
     try:
@@ -177,139 +160,150 @@ def _parse_grid_position(raw):
     return pos if pos in (1, 2, 3) else None
 
 
-def execute_db(query: str, args=None):
-    """Execute database command"""
-    db = get_db()
-    db.execute(query, args or [])
-    db.commit()
+def _resolve_database_path():
+    """Return the active database path while honoring DATABASE monkeypatches."""
+    admin_db, db_mod_db, config_db = DATABASE, database.DATABASE, config.DATABASE
+    if admin_db == db_mod_db == config_db:
+        return config_db
+    if admin_db == db_mod_db:
+        return db_mod_db if config_db == _INITIAL_DATABASE else config_db
+    if admin_db == config_db:
+        return config_db if db_mod_db == _INITIAL_DATABASE else db_mod_db
+    if db_mod_db == config_db:
+        return config_db if admin_db == _INITIAL_DATABASE else admin_db
+    return config_db
+
 
 def ensure_admin_tables():
     """Ensure admin-specific tables exist"""
-    conn = sqlite3.connect(DATABASE)
-    conn.row_factory = sqlite3.Row
-    
-    # Admin users table
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS admin_users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT UNIQUE NOT NULL,
-            password_hash TEXT NOT NULL,
-            created_at TEXT DEFAULT (datetime('now')),
-            last_login TEXT,
-            is_active INTEGER DEFAULT 1
-        )
-    """)
-    
-    # Ad impressions tracking table
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS ad_impressions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            link_id INTEGER NOT NULL,
-            user_id INTEGER NOT NULL,
-            ad_type TEXT NOT NULL,  -- 'large' or 'small'
-            ad_position INTEGER NOT NULL,  -- 1, 2, or 3
-            revenue REAL NOT NULL,
-            ip_address TEXT,
-            ad_id INTEGER,
-            timestamp TEXT DEFAULT (datetime('now')),
-            FOREIGN KEY(link_id) REFERENCES links(id),
-            FOREIGN KEY(user_id) REFERENCES users(id),
-            FOREIGN KEY(ad_id) REFERENCES personalized_ads(id)
-        )
-    """)
-    
-    # Personalized Ads table
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS personalized_ads (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER,  -- Made nullable
-            title TEXT NOT NULL,
-            description TEXT NOT NULL,
-            cta_text TEXT NOT NULL,
-            cta_url TEXT NOT NULL,
-            background_color TEXT DEFAULT '#667eea',
-            text_color TEXT DEFAULT '#ffffff',
-            icon TEXT DEFAULT '🚀',
-            is_active INTEGER DEFAULT 1,
-            grid_position INTEGER DEFAULT 1,
-            ad_type TEXT DEFAULT 'custom',
-            image_filename TEXT,
-            created_at TEXT DEFAULT (datetime('now')),
-            FOREIGN KEY(user_id) REFERENCES users(id)
-        )
-    """)
-    
-    # Admin activity log
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS admin_activity_log (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            admin_id INTEGER,
-            action TEXT NOT NULL,
-            target_type TEXT,  -- 'user', 'ad', 'link', etc.
-            target_id INTEGER,
-            details TEXT,
-            timestamp TEXT DEFAULT (datetime('now')),
-            ip_address TEXT
-        )
-    """)
-    
-    # User activity tracking (enhanced)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS user_activity (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            user_id INTEGER NOT NULL,
-            activity_type TEXT NOT NULL,  -- 'login', 'create_link', 'view_analytics', etc.
-            details TEXT,
-            ip_address TEXT,
-            timestamp TEXT DEFAULT (datetime('now')),
-            FOREIGN KEY(user_id) REFERENCES users(id)
-        )
-    """)
-    
-    # Ad display assignments table - for targeted ad distribution
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS ad_display_assignments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            ad_id INTEGER NOT NULL,
-            target_user_id INTEGER NOT NULL,
-            assigned_by_admin INTEGER DEFAULT 1,
-            created_at TEXT DEFAULT (datetime('now')),
-            FOREIGN KEY(ad_id) REFERENCES personalized_ads(id) ON DELETE CASCADE,
-            FOREIGN KEY(target_user_id) REFERENCES users(id) ON DELETE CASCADE,
-            UNIQUE(ad_id, target_user_id)
-        )
-    """)
+    conn = connect_db(_resolve_database_path())
+    try:
+        # WAL is a persistent database setting, matching database.ensure_db().
+        conn.execute("PRAGMA journal_mode=WAL")
 
-    # Notifications table
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS notifications (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            message TEXT NOT NULL,
-            type TEXT DEFAULT 'info',
-            target_user_id INTEGER, -- NULL for group-based or site-wide
-            target_group TEXT DEFAULT 'all', -- 'all', 'free', 'elite', 'elite_pro'
-            created_at TEXT DEFAULT (datetime('now'))
-        )
-    """)
-    
-    # Seed default admin user only when admin credentials are explicitly configured
-    admin_exists = conn.execute("SELECT COUNT(*) FROM admin_users").fetchone()[0]
-    if admin_exists == 0:
-        configured_hash = _get_env_admin_password_hash()
-        if configured_hash:
-            conn.execute(
-                "INSERT INTO admin_users (username, password_hash) VALUES (?, ?)",
-                ["admin", configured_hash]
+        # Admin users table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS admin_users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                created_at TEXT DEFAULT (datetime('now')),
+                last_login TEXT,
+                is_active INTEGER DEFAULT 1
             )
-    
-    # Indexes for admin hot-path queries
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_user_activity_user_id_timestamp ON user_activity(user_id, timestamp)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_user_activity_timestamp ON user_activity(timestamp)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_ad_impressions_user_id ON ad_impressions(user_id)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_ad_impressions_timestamp ON ad_impressions(timestamp)")
+        """)
+        
+        # Ad impressions tracking table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS ad_impressions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                link_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                ad_type TEXT NOT NULL,  -- 'large' or 'small'
+                ad_position INTEGER NOT NULL,  -- 1, 2, or 3
+                revenue REAL NOT NULL,
+                ip_address TEXT,
+                ad_id INTEGER,
+                timestamp TEXT DEFAULT (datetime('now')),
+                FOREIGN KEY(link_id) REFERENCES links(id),
+                FOREIGN KEY(user_id) REFERENCES users(id),
+                FOREIGN KEY(ad_id) REFERENCES personalized_ads(id)
+            )
+        """)
+        
+        # Personalized Ads table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS personalized_ads (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER,  -- Made nullable
+                title TEXT NOT NULL,
+                description TEXT NOT NULL,
+                cta_text TEXT NOT NULL,
+                cta_url TEXT NOT NULL,
+                background_color TEXT DEFAULT '#667eea',
+                text_color TEXT DEFAULT '#ffffff',
+                icon TEXT DEFAULT '🚀',
+                is_active INTEGER DEFAULT 1,
+                grid_position INTEGER DEFAULT 1,
+                ad_type TEXT DEFAULT 'custom',
+                image_filename TEXT,
+                created_at TEXT DEFAULT (datetime('now')),
+                FOREIGN KEY(user_id) REFERENCES users(id)
+            )
+        """)
+        
+        # Admin activity log
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS admin_activity_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                admin_id INTEGER,
+                action TEXT NOT NULL,
+                target_type TEXT,  -- 'user', 'ad', 'link', etc.
+                target_id INTEGER,
+                details TEXT,
+                timestamp TEXT DEFAULT (datetime('now')),
+                ip_address TEXT
+            )
+        """)
+        
+        # User activity tracking (enhanced)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS user_activity (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL,
+                activity_type TEXT NOT NULL,  -- 'login', 'create_link', 'view_analytics', etc.
+                details TEXT,
+                ip_address TEXT,
+                timestamp TEXT DEFAULT (datetime('now')),
+                FOREIGN KEY(user_id) REFERENCES users(id)
+            )
+        """)
+        
+        # Ad display assignments table - for targeted ad distribution
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS ad_display_assignments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ad_id INTEGER NOT NULL,
+                target_user_id INTEGER NOT NULL,
+                assigned_by_admin INTEGER DEFAULT 1,
+                created_at TEXT DEFAULT (datetime('now')),
+                FOREIGN KEY(ad_id) REFERENCES personalized_ads(id) ON DELETE CASCADE,
+                FOREIGN KEY(target_user_id) REFERENCES users(id) ON DELETE CASCADE,
+                UNIQUE(ad_id, target_user_id)
+            )
+        """)
 
-    conn.commit()
-    conn.close()
+        # Notifications table
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                message TEXT NOT NULL,
+                type TEXT DEFAULT 'info',
+                target_user_id INTEGER, -- NULL for group-based or site-wide
+                target_group TEXT DEFAULT 'all', -- 'all', 'free', 'elite', 'elite_pro'
+                created_at TEXT DEFAULT (datetime('now'))
+            )
+        """)
+        
+        # Seed default admin user only when admin credentials are explicitly configured
+        admin_exists = conn.execute("SELECT COUNT(*) FROM admin_users").fetchone()[0]
+        if admin_exists == 0:
+            configured_hash = _get_env_admin_password_hash()
+            if configured_hash:
+                conn.execute(
+                    "INSERT INTO admin_users (username, password_hash) VALUES (?, ?)",
+                    ["admin", configured_hash]
+                )
+        
+        # Indexes for admin hot-path queries
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_user_activity_user_id_timestamp ON user_activity(user_id, timestamp)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_user_activity_timestamp ON user_activity(timestamp)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_ad_impressions_user_id ON ad_impressions(user_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_ad_impressions_timestamp ON ad_impressions(timestamp)")
+
+        conn.commit()
+    finally:
+        conn.close()
 
 @admin_bp.route('/login', methods=['GET', 'POST'])
 def admin_login():

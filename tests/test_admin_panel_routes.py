@@ -358,5 +358,148 @@ class ExpiredTierAndActivityTests(AdminTestCase):
         self.assertIn("Custom Export", html)
 
 
+class UnifiedDbHelperTests(AdminTestCase):
+    def test_admin_panel_shares_database_helpers_without_duplicates(self):
+        import ast
+
+        self.assertIs(admin_panel.get_db, database.get_db)
+        self.assertIs(admin_panel.query_db, database.query_db)
+        self.assertIs(admin_panel.execute_db, database.execute_db)
+
+        with open(admin_panel.__file__, encoding="utf-8") as handle:
+            tree = ast.parse(handle.read(), filename=admin_panel.__file__)
+        defined = {
+            node.name
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+        }
+        for helper_name in ("get_db", "query_db", "execute_db"):
+            self.assertNotIn(helper_name, defined)
+
+    def test_ensure_admin_tables_respects_patched_database_and_pragmas(self):
+        from unittest.mock import patch
+
+        for target_module in (config, database, admin_panel):
+            with self.subTest(patched=target_module.__name__):
+                with tempfile.TemporaryDirectory() as tmp:
+                    fresh_path = os.path.join(tmp, f"{target_module.__name__}.db")
+                    with (
+                        patch.object(config, "DATABASE", admin_panel._INITIAL_DATABASE),
+                        patch.object(database, "DATABASE", admin_panel._INITIAL_DATABASE),
+                        patch.object(admin_panel, "DATABASE", admin_panel._INITIAL_DATABASE),
+                    ):
+                        with patch.object(target_module, "DATABASE", fresh_path):
+                            admin_panel.ensure_admin_tables()
+
+                    conn = sqlite3.connect(fresh_path)
+                    try:
+                        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+                        tables = {
+                            row[0]
+                            for row in conn.execute(
+                                "SELECT name FROM sqlite_master WHERE type = 'table'"
+                            ).fetchall()
+                        }
+                    finally:
+                        conn.close()
+
+                    self.assertEqual(mode.lower(), "wal")
+                    self.assertTrue(
+                        {"admin_users", "personalized_ads", "notifications"}.issubset(tables)
+                    )
+
+    def test_ensure_admin_tables_respects_nested_config_or_database_patch(self):
+        from unittest.mock import patch
+
+        for target_module in (config, database):
+            with self.subTest(nested_patch=target_module.__name__):
+                with tempfile.TemporaryDirectory() as tmp:
+                    nested_path = os.path.join(tmp, f"nested_{target_module.__name__}.db")
+                    with patch.object(target_module, "DATABASE", nested_path):
+                        admin_panel.ensure_admin_tables()
+
+                    conn = sqlite3.connect(nested_path)
+                    try:
+                        mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+                        tables = {
+                            row[0]
+                            for row in conn.execute(
+                                "SELECT name FROM sqlite_master WHERE type = 'table'"
+                            ).fetchall()
+                        }
+                    finally:
+                        conn.close()
+
+                    self.assertEqual(mode.lower(), "wal")
+                    self.assertIn("admin_users", tables)
+
+    def test_ensure_admin_tables_applies_connect_db_pragmas_and_closes(self):
+        from unittest.mock import MagicMock, patch
+
+        fake_conn = MagicMock()
+        fake_conn.execute.return_value.fetchone.return_value = (1,)
+        with patch.object(database.sqlite3, "connect", return_value=fake_conn) as mock_connect:
+            admin_panel.ensure_admin_tables()
+
+        mock_connect.assert_called_once_with(
+            self.db_path,
+            timeout=database.BUSY_TIMEOUT_MS / 1000,
+        )
+        self.assertIs(fake_conn.row_factory, sqlite3.Row)
+        statements = [call.args[0] for call in fake_conn.execute.call_args_list]
+        self.assertEqual(statements[0], f"PRAGMA busy_timeout = {database.BUSY_TIMEOUT_MS}")
+        self.assertEqual(statements[1], "PRAGMA journal_mode=WAL")
+        fake_conn.commit.assert_called_once()
+        fake_conn.close.assert_called_once()
+
+    def test_admin_dashboard_users_ads_and_notifications_routes(self):
+        self.login_admin()
+
+        self.assertEqual(self.client.get("/admin/dashboard").status_code, 200)
+        self.assertEqual(self.client.get("/admin/users").status_code, 200)
+
+        create_ad_resp = self.client.post(
+            "/admin/ads/create",
+            data={
+                "user_id": str(self.alice),
+                "title": "Unified DB Ad",
+                "description": "Shared helpers test ad",
+                "cta_text": "Visit",
+                "cta_url": "https://example.com",
+                "ad_type": "custom",
+                "grid_position": "1",
+                "background_color": "#667eea",
+                "text_color": "#ffffff",
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(create_ad_resp.status_code, 302)
+        ads_html = self.client.get("/admin/ads").get_data(as_text=True)
+        self.assertIn("Unified DB Ad", ads_html)
+
+        ad_id = self.sql(
+            "SELECT id FROM personalized_ads WHERE title = ?", "Unified DB Ad"
+        )[0][0]
+        self.assertEqual(self.client.post(f"/admin/ads/{ad_id}/toggle").status_code, 200)
+        self.assertEqual(self.client.post(f"/admin/ads/{ad_id}/delete").status_code, 200)
+        self.assertEqual(
+            self.sql("SELECT id FROM personalized_ads WHERE id = ?", ad_id), []
+        )
+
+        notify_resp = self.client.post(
+            "/admin/broadcast",
+            data={"message": "Unified DB notice", "type": "info", "audience": "all"},
+            follow_redirects=False,
+        )
+        self.assertEqual(notify_resp.status_code, 302)
+        self.assertEqual(
+            self.sql(
+                "SELECT message, target_group FROM notifications WHERE message = ?",
+                "Unified DB notice",
+            ),
+            [("Unified DB notice", "all")],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
