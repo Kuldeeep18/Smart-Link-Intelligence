@@ -226,3 +226,25 @@ class AnalyticsQueries(unittest.TestCase):
         days = page["chart_data"]["dailyClicks"]
         self.assertEqual({d["date"]: d["count"] for d in days if d["count"]},
                          {"2025-01-03": 2, "2025-01-04": 1})
+
+    def test_weekend_insight_uniform_traffic(self):
+        for day in range(7):
+            ts = datetime(2024, 12, 30, 12) + timedelta(days=day)
+            self.visit(f"visitor-{day}", ts.isoformat())
+        data, _ = self.render()
+        self.assertEqual(data["weekend_insight"],
+                         "Traffic is fairly consistent between weekdays and weekends.")
+
+    def test_weekend_insight_higher_weekend_average(self):
+        for day in range(7):
+            ts = datetime(2024, 12, 30, 12) + timedelta(days=day)
+            for index in range(1 if day < 5 else 2):
+                self.visit(f"visitor-{day}-{index}", ts.isoformat())
+        data, _ = self.render()
+        self.assertIn("Weekend traffic shows 100% increase", data["weekend_insight"])
+
+    def test_weekend_insight_missing_weekend_data(self):
+        self.visit("weekday", "2024-12-30T12:00:00")
+        data, _ = self.render()
+        self.assertEqual(data["weekend_insight"],
+                         "Gathering engagement pattern data...")

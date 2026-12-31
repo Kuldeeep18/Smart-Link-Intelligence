@@ -2459,10 +2459,12 @@ def analytics(code):
         # Calculate weekend vs weekday insight
         weekday_total = sum(day_counts.get(i, 0) for i in range(5)) # Mon-Fri
         weekend_total = sum(day_counts.get(i, 0) for i in range(5, 7)) # Sat-Sun
+        weekday_avg = weekday_total / 5.0
+        weekend_avg = weekend_total / 2.0
         
         weekend_insight = ""
         if weekday_total > 0 and weekend_total > 0:
-            weekend_percentage = ((weekend_total - weekday_total) / weekday_total) * 100
+            weekend_percentage = ((weekend_avg - weekday_avg) / weekday_avg) * 100
             if weekend_percentage > 20:
                 weekend_insight = f"Weekend traffic shows {abs(weekend_percentage):.0f}% increase compared to weekdays, suggesting consumer-focused audience behavior."
             elif weekend_percentage < -20:
