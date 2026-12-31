@@ -73,11 +73,20 @@ class LinkExpiredPageTests(unittest.TestCase):
                 self.assertNotEqual(response.headers.get("Location"), "/login")
 
     def test_inactive_link_does_not_send_anonymous_visitors_to_login(self):
-        self._insert_link("dead", state="Inactive")
-        response = self.client.get("/r/dead?direct=true")
-        self.assertEqual(response.status_code, 410)
-        self.assertIn(b"no longer active", response.data)
-        self.assertNotEqual(response.headers.get("Location"), "/login")
+        self._insert_link("dead", state="Inactive", auto_disabled=1)
+        self._insert_link(
+            "deadp",
+            state="Inactive",
+            auto_disabled=1,
+            behavior_rule="password_protected",
+            password_hash="hash",
+        )
+        for path in ("/r/dead?direct=true", "/p/deadp"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 410)
+                self.assertIn(b"no longer active", response.data)
+                self.assertNotEqual(response.headers.get("Location"), "/login")
 
     def test_invalid_ads_target_returns_410(self):
         self._insert_link("adlink")
