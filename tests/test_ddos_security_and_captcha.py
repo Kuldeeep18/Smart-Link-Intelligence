@@ -293,6 +293,73 @@ class DDoSSecurityAndCaptchaTests(unittest.TestCase):
         self.assertEqual(r_exp.status_code, 400)
         self.assertIn(b"expired", r_exp.data.lower())
 
+    def _update_link(self, link_id, **fields):
+        conn = sqlite3.connect(self.test_db)
+        columns = ", ".join(f"{name} = ?" for name in fields)
+        conn.execute(f"UPDATE links SET {columns} WHERE id = ?", [*fields.values(), link_id])
+        conn.commit()
+        conn.close()
+
+    def _add_visit(self, link_id):
+        conn = sqlite3.connect(self.test_db)
+        conn.execute(
+            "INSERT INTO visits (link_id, session_id, ip_hash, ts) VALUES (?, ?, ?, ?)",
+            (link_id, "s1", "hash1", utcnow().isoformat()),
+        )
+        conn.commit()
+        conn.close()
+
+    def _assert_captcha_answer_returns_410(self, make_unavailable):
+        """Solve a real challenge, make the link unavailable, then submit the answer."""
+        r1 = self.client.get("/r/cap1")
+        answer = self._solve_question(r1.data)
+        make_unavailable()
+
+        with self.client.session_transaction() as sess:
+            before = dict(sess["ddos_captcha"][str(self.cap_link_1)])
+
+        for submitted in ("9999", answer):
+            with self.subTest(submitted=submitted):
+                r = self.client.post("/r/cap1/verify-captcha", data={"captcha_answer": submitted})
+                self.assertEqual(r.status_code, 410)
+                self.assertNotIn(b"captcha_answer", r.data)
+
+        # The challenge must not be rotated, consumed or charged with an attempt.
+        with self.client.session_transaction() as sess:
+            self.assertEqual(sess["ddos_captcha"][str(self.cap_link_1)], before)
+
+    def test_captcha_endpoint_returns_410_for_expired_link(self):
+        expired = (utcnow() - timedelta(days=1)).isoformat()
+        self._assert_captcha_answer_returns_410(
+            lambda: self._update_link(self.cap_link_1, expires_at=expired)
+        )
+
+    def test_captcha_endpoint_returns_410_for_click_capped_link(self):
+        def reach_click_cap():
+            self._update_link(self.cap_link_1, max_clicks=1)
+            self._add_visit(self.cap_link_1)
+
+        self._assert_captcha_answer_returns_410(reach_click_cap)
+
+    def test_captcha_endpoint_returns_410_for_inactive_link(self):
+        self._assert_captcha_answer_returns_410(
+            lambda: self._update_link(self.cap_link_1, state="Inactive", auto_disabled=1)
+        )
+
+    def test_captcha_endpoint_returns_410_without_a_challenge(self):
+        self._update_link(self.cap_link_1, expires_at=(utcnow() - timedelta(days=1)).isoformat())
+        r = self.client.post("/r/cap1/verify-captcha", data={"captcha_answer": "1"})
+        self.assertEqual(r.status_code, 410)
+
+    def test_captcha_endpoint_still_works_before_expiry_and_below_click_cap(self):
+        self._update_link(
+            self.cap_link_1, expires_at=(utcnow() + timedelta(days=1)).isoformat(), max_clicks=2
+        )
+        self._add_visit(self.cap_link_1)
+        answer = self._solve_question(self.client.get("/r/cap1").data)
+        r = self.client.post("/r/cap1/verify-captcha", data={"captcha_answer": answer})
+        self.assertEqual(r.status_code, 302)
+
     def test_level_4_and_5_cannot_be_bypassed_via_captcha_endpoint(self):
         r1 = self.client.get("/r/cap1")
         csrf = self._get_csrf_token(r1.data)
