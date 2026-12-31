@@ -346,10 +346,18 @@ class DDoSSecurityAndCaptchaTests(unittest.TestCase):
             lambda: self._update_link(self.cap_link_1, state="Inactive", auto_disabled=1)
         )
 
+    def test_captcha_endpoint_returns_410_for_inactive_link_not_auto_disabled(self):
+        self._assert_captcha_answer_returns_410(
+            lambda: self._update_link(self.cap_link_1, state="Inactive", auto_disabled=0)
+        )
+
     def test_captcha_endpoint_returns_410_without_a_challenge(self):
         self._update_link(self.cap_link_1, expires_at=(utcnow() - timedelta(days=1)).isoformat())
         r = self.client.post("/r/cap1/verify-captcha", data={"captcha_answer": "1"})
         self.assertEqual(r.status_code, 410)
+        # No new challenge may be created for a link nobody can open.
+        with self.client.session_transaction() as sess:
+            self.assertNotIn(str(self.cap_link_1), sess.get("ddos_captcha", {}))
 
     def test_captcha_endpoint_still_works_before_expiry_and_below_click_cap(self):
         self._update_link(

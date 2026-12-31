@@ -504,6 +504,9 @@ def verify_captcha(code):
     if paused_response is not None:
         return paused_response
 
+    if link["state"] == "Inactive":
+        return _link_unavailable_response("This link is no longer active.")
+
     ddos_protection = current_app.extensions.setdefault("ddos", DDoSProtection(DATABASE))
     is_protected, protection_status = ddos_protection.is_link_protected(link["id"])
 
