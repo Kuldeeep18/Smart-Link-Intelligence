@@ -9,11 +9,15 @@ if not hasattr(hashlib, "scrypt"):
         "sha256", password, salt, 1000, dklen
     )
 
+from datetime import timedelta
+from unittest.mock import patch
+
 import admin_panel
 import app as app_module
 import config
 import database
 from routes.links import detect_ua_referrer, is_preview_bot
+from utils import utcnow
 
 
 class BotDetectionAndReferrerTests(unittest.TestCase):
@@ -91,6 +95,107 @@ class BotDetectionAndReferrerTests(unittest.TestCase):
         ).fetchall()
         conn.close()
         self.assertEqual(rows, [("LinkedIn",)])
+
+    def test_preview_and_crawler_skip_geo_isp_session_and_ddos_rate_limit(self):
+        ddos = self.flask_app.extensions["ddos"]
+        requests_to_test = [
+            ("/r/bot1?preview=1", {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)"}),
+            ("/r/bot1", {"User-Agent": "LinkedInBot/1.0 (compatible; Mozilla/5.0)"}),
+        ]
+
+        for path, headers in requests_to_test:
+            with self.subTest(path=path, headers=headers):
+                with (
+                    patch("routes.links.detect_region") as mock_region,
+                    patch("routes.links.get_detailed_location") as mock_loc,
+                    patch("routes.links.get_isp_info") as mock_isp,
+                    patch("routes.links._ddos_protection_response") as mock_ddos,
+                    patch("routes.links.classify_behavior") as mock_classify,
+                    patch("routes.links.detect_suspicious") as mock_suspicious,
+                    patch("routes.links.decide_target") as mock_target,
+                    patch("routes.links.ensure_session") as mock_session,
+                    patch.object(ddos, "check_rate_limit") as mock_rate,
+                ):
+                    resp = self.client.get(path, headers=headers)
+
+                self.assertEqual(resp.status_code, 200)
+                self.assertIn(b"https://example.com", resp.data)
+                mock_region.assert_not_called()
+                mock_loc.assert_not_called()
+                mock_isp.assert_not_called()
+                mock_ddos.assert_not_called()
+                mock_classify.assert_not_called()
+                mock_suspicious.assert_not_called()
+                mock_target.assert_not_called()
+                mock_session.assert_not_called()
+                mock_rate.assert_not_called()
+
+        conn = sqlite3.connect(self.db_path)
+        count = conn.execute(
+            "SELECT COUNT(*) FROM visits WHERE link_id = ?",
+            (self.link_id,),
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(count, 0)
+
+    def test_preview_respects_hard_disabled_inactive_and_password_guards(self):
+        conn = sqlite3.connect(self.db_path)
+        free_uid = conn.execute("SELECT id FROM users WHERE username = 'alice'").fetchone()[0]
+        pro_uid = conn.execute(
+            "INSERT INTO users (username, email, password_hash, membership_tier, is_premium, premium_expires_at) "
+            "VALUES ('pro', 'pro@example.com', 'hash', 'elite_pro', 1, ?)",
+            ((utcnow() + timedelta(days=30)).isoformat(),),
+        ).lastrowid
+        recent_ts = utcnow().isoformat()
+        expired_ts = (utcnow() - timedelta(hours=2)).isoformat()
+        conn.executemany(
+            "INSERT INTO links (user_id, code, primary_url, state, auto_disabled, protection_level, ddos_detected_at, password_hash, created_at) "
+            "VALUES (?, ?, 'https://example.com', ?, ?, ?, ?, ?, datetime('now'))",
+            [
+                (free_uid, "freeinact", "Inactive", 1, 5, recent_ts, None),
+                (free_uid, "freedecay", "Inactive", 0, 0, None, None),
+                (free_uid, "pwlink", "Active", 0, 0, None, "scrypt$dummyhash"),
+                (pro_uid, "prodis", "Inactive", 1, 5, recent_ts, None),
+                (pro_uid, "protemp", "Active", 0, 4, recent_ts, None),
+                (pro_uid, "protempexp", "Active", 0, 4, expired_ts, None),
+            ],
+        )
+        conn.commit()
+        conn.close()
+
+        with (
+            patch("routes.links.detect_region") as mock_region,
+            patch("routes.links.get_detailed_location") as mock_loc,
+            patch("routes.links.get_isp_info") as mock_isp,
+            patch("routes.links._ddos_protection_response") as mock_ddos,
+        ):
+            r_free_inact = self.client.get("/r/freeinact?preview=1")
+            self.assertEqual(r_free_inact.status_code, 410)
+
+            r_free_decay = self.client.get("/r/freedecay?preview=1")
+            self.assertEqual(r_free_decay.status_code, 200)
+            self.assertIn(b"https://example.com", r_free_decay.data)
+
+            r_pw = self.client.get("/r/pwlink?preview=1")
+            self.assertEqual(r_pw.status_code, 302)
+            self.assertIn("/p/pwlink", r_pw.headers["Location"])
+
+            r_pro_dis = self.client.get("/r/prodis?preview=1")
+            self.assertEqual(r_pro_dis.status_code, 403)
+            self.assertIn(b"Link Disabled", r_pro_dis.data)
+
+            r_pro_temp = self.client.get("/r/protemp?preview=1")
+            self.assertEqual(r_pro_temp.status_code, 403)
+            self.assertIn(b"Temporarily Unavailable", r_pro_temp.data)
+
+            r_pro_temp_exp = self.client.get("/r/protempexp?preview=1")
+            self.assertEqual(r_pro_temp_exp.status_code, 200)
+            self.assertIn(b"https://example.com", r_pro_temp_exp.data)
+
+            mock_region.assert_not_called()
+            mock_loc.assert_not_called()
+            mock_isp.assert_not_called()
+            mock_ddos.assert_not_called()
 
 
 if __name__ == "__main__":

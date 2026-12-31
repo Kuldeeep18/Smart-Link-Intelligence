@@ -776,6 +776,87 @@ def _get_link_behavior_rule(link):
     return behavior_rule
 
 
+def _hard_disabled_preview_response(link, link_owner):
+    """Return a blocked/unavailable response for hard-disabled links on preview requests.
+
+    Avoids mutating rate-limit buckets, escalating protection levels, or running
+    external I/O on ?preview=1 and crawler requests (#267).
+    """
+    tier_name = get_effective_tier(link_owner)
+    tier_config = MEMBERSHIP_TIERS.get(tier_name, MEMBERSHIP_TIERS["free"])
+    if tier_config["ddos_protection"]:
+        if link["auto_disabled"]:
+            return render_template(
+                "ddos_blocked.html",
+                message="Link Disabled",
+                description="This link has been automatically disabled due to detected DDoS attacks.",
+            ), 403
+        if (link["protection_level"] or 0) >= 4:
+            still_disabled = True
+            detected_at = link["ddos_detected_at"]
+            if detected_at:
+                try:
+                    if utcnow() - parse_visit_timestamp(detected_at) > timedelta(hours=1):
+                        still_disabled = False
+                except (TypeError, ValueError):
+                    pass
+            if still_disabled:
+                return render_template(
+                    "ddos_blocked.html",
+                    message="Temporarily Unavailable",
+                    description="This link is temporarily disabled due to unusual traffic patterns. Please try again later.",
+                ), 403
+
+    if link["state"] == "Inactive" and link["auto_disabled"]:
+        return _link_unavailable_response("This link is no longer active.")
+    return None
+
+
+def _render_og_preview(link, target_url):
+    """Render the Open Graph preview page for crawlers and explicit ?preview=1 mode."""
+    preview_img = link["preview_image"] if "preview_image" in link.keys() else None
+    if preview_img:
+        if preview_img.startswith("http://") or preview_img.startswith("https://"):
+            og_image = preview_img
+        else:
+            og_image = url_for("ads.uploaded_file", filename=preview_img, _external=True)
+    else:
+        # Fallback to destination domain favicon
+        try:
+            domain = urlparse(target_url).netloc
+        except Exception:
+            domain = "example.com"
+        og_image = f"https://www.google.com/s2/favicons?domain={domain}&sz=128"
+
+    try:
+        parsed_netloc = urlparse(target_url).netloc or "Destination Link"
+    except Exception:
+        parsed_netloc = "Destination Link"
+
+    link_title = (link["preview_title"] if "preview_title" in link.keys() and link["preview_title"] else None) or parsed_netloc
+    link_desc = (link["preview_description"] if "preview_description" in link.keys() and link["preview_description"] else None) or f"Open {parsed_netloc} via Smart Link Intelligence"
+
+    # Determine image MIME type
+    og_image_type = "image/png"
+    if og_image.lower().endswith((".jpg", ".jpeg")):
+        og_image_type = "image/jpeg"
+    elif og_image.lower().endswith(".webp"):
+        og_image_type = "image/webp"
+    elif og_image.lower().endswith(".gif"):
+        og_image_type = "image/gif"
+
+    return render_template(
+        "og_preview.html",
+        og_title=link_title,
+        og_description=link_desc,
+        og_image=og_image,
+        og_image_type=og_image_type,
+        share_url=request.base_url,
+        target_url=target_url,
+        is_preview_mode=(request.args.get('preview') == '1'),
+    )
+
+
 @links_bp.route("/r/<code>")
 def redirect_link(code):
     """Redirect to target URL based on link behavior"""
@@ -806,6 +887,17 @@ def redirect_link(code):
     if password_hash:
         return redirect(url_for("links.password_protected", code=code))
 
+    # Bot Detection - Filter out preview bots and explicit ?preview=1 mode
+    # before DDoS rate-limit charges, GeoIP/rDNS/ISP lookups, and visit queries (#267).
+    user_agent = request.headers.get("User-Agent", "unknown")[:255]
+    is_bot = is_preview_bot(user_agent)
+    is_preview = is_bot or request.args.get('preview') == '1'
+    if is_preview:
+        hard_disabled_response = _hard_disabled_preview_response(link, link_owner)
+        if hard_disabled_response is not None:
+            return hard_disabled_response
+        return _render_og_preview(link, link["primary_url"])
+
     # DDoS Protection Check
     ip_address = get_client_ip()
     ip_hash = hash_value(ip_address)
@@ -818,7 +910,6 @@ def redirect_link(code):
         return _link_unavailable_response("This link is no longer active.")
 
     sess_id = ensure_session()
-    user_agent = request.headers.get("User-Agent", "unknown")[:255]
     
     # Detect region and device
     region = detect_region(ip_address)
@@ -877,23 +968,14 @@ def redirect_link(code):
     suspicious = detect_suspicious(visits, now, ip_hash, ddos_rules)
     target_url = decide_target(link, behavior, per_session_count)
 
-    # Bot Detection - Filter out preview bots to prevent double counting.
-    # Explicit ?preview=1 requests are previews too: they must not log a
-    # visit, consume max_clicks, or advance link state (#206).
-    is_bot = is_preview_bot(user_agent)
-    is_preview = is_bot or request.args.get('preview') == '1'
-
     # DEBUG: Print to console to verify (will show in server logs)
-    if is_preview:
-        print(f"DEBUG: Preview/bot detected! UA='{user_agent}' -> IGNORING visit.")
-    else:
-        print(f"DEBUG: Real User? UA='{user_agent}' -> LOGGING visit.")
+    print(f"DEBUG: Real User? UA='{user_agent}' -> LOGGING visit.")
 
-    if not is_preview and _link_is_paused(link):
+    if _link_is_paused(link):
         # Defensive: a paused link is blocked before this point, but never let
         # state evaluation rewrite a manual pause.
         new_state = link["state"]
-    elif not is_preview:
+    else:
         execute_db(
             """
             INSERT INTO visits
@@ -927,56 +1009,9 @@ def redirect_link(code):
         )
 
         new_state = _evaluate_and_persist_state(link, now, ddos_rules)
-    else:
-        # It's a bot/preview, just ensure state doesn't change
-        new_state = link["state"]
 
     if new_state == "Inactive":
         return _link_unavailable_response("This link is no longer active.")
-
-    # Return rich Open Graph preview for crawlers (WhatsApp, Telegram, Facebook, etc.) or preview mode
-    if is_preview:
-        preview_img = link["preview_image"] if "preview_image" in link.keys() else None
-        if preview_img:
-            if preview_img.startswith("http://") or preview_img.startswith("https://"):
-                og_image = preview_img
-            else:
-                og_image = url_for("ads.uploaded_file", filename=preview_img, _external=True)
-        else:
-            # Fallback to destination domain favicon
-            try:
-                domain = urlparse(target_url).netloc
-            except Exception:
-                domain = "example.com"
-            og_image = f"https://www.google.com/s2/favicons?domain={domain}&sz=128"
-
-        try:
-            parsed_netloc = urlparse(target_url).netloc or "Destination Link"
-        except Exception:
-            parsed_netloc = "Destination Link"
-
-        link_title = (link["preview_title"] if "preview_title" in link.keys() and link["preview_title"] else None) or parsed_netloc
-        link_desc = (link["preview_description"] if "preview_description" in link.keys() and link["preview_description"] else None) or f"Open {parsed_netloc} via Smart Link Intelligence"
-        
-        # Determine image MIME type
-        og_image_type = "image/png"
-        if og_image.lower().endswith((".jpg", ".jpeg")):
-            og_image_type = "image/jpeg"
-        elif og_image.lower().endswith(".webp"):
-            og_image_type = "image/webp"
-        elif og_image.lower().endswith(".gif"):
-            og_image_type = "image/gif"
-
-        return render_template(
-            "og_preview.html",
-            og_title=link_title,
-            og_description=link_desc,
-            og_image=og_image,
-            og_image_type=og_image_type,
-            share_url=request.base_url,
-            target_url=target_url,
-            is_preview_mode=(request.args.get('preview') == '1')
-        )
 
     # Check the link owner's effective membership tier.
     effective_tier = get_effective_tier(link_owner)

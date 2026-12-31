@@ -260,11 +260,21 @@ class LinkInputCleanupTests(unittest.TestCase):
         self._write_upload(filename)
         link_id = self._insert_link("prev206", preview_image=filename, max_clicks=1)
 
-        response = self.client.get("/r/prev206?preview=1")
+        with (
+            patch("routes.links.detect_region") as mock_region,
+            patch("routes.links.get_detailed_location") as mock_loc,
+            patch("routes.links.get_isp_info") as mock_isp,
+            patch("routes.links._ddos_protection_response") as mock_ddos,
+        ):
+            response = self.client.get("/r/prev206?preview=1")
 
         self.assertEqual(response.status_code, 200)
         self.assertIn(f"/uploads/{filename}".encode(), response.data)
         self.assertNotIn(b"/static/uploads/", response.data)
+        mock_region.assert_not_called()
+        mock_loc.assert_not_called()
+        mock_isp.assert_not_called()
+        mock_ddos.assert_not_called()
         conn = self._conn()
         visits = conn.execute(
             "SELECT COUNT(*) FROM visits WHERE link_id = ?", (link_id,)
