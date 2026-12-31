@@ -31,6 +31,7 @@ from routes.links import (
     parse_max_clicks,
 )
 from utils import (
+    check_link_health_by_id,
     generate_code,
     get_effective_tier,
     get_request_app_hosts,
@@ -373,11 +374,17 @@ def create_link():
     if not is_valid_http_url(primary_url):
         return problem_response(400, "primary_url must be a valid http or https URL")
 
-    returning_url = data.get("returning_url", primary_url)
+    # Explicit JSON null means the same as omitting these optional URLs:
+    # both fall back to primary_url instead of failing validation.
+    returning_url = data.get("returning_url")
+    if returning_url is None:
+        returning_url = primary_url
     if not is_valid_http_url(returning_url):
         return problem_response(400, "returning_url must be a valid http or https URL")
 
-    cta_url = data.get("cta_url", primary_url)
+    cta_url = data.get("cta_url")
+    if cta_url is None:
+        cta_url = primary_url
     if not is_valid_http_url(cta_url):
         return problem_response(400, "cta_url must be a valid http or https URL")
 
@@ -958,6 +965,115 @@ def get_link_stats(code):
     )
 
 
+@api_bp.route("/links/<code>/check-health", methods=["POST"])
+@api_key_required
+def check_link_health(code):
+    """Probe an owned link's destination on demand and persist its health.
+
+    Ownership is checked before probing, and check_link_health_by_id()
+    re-validates the destination (including every redirect hop) against
+    SSRF, redirect-loop, and blocked-domain rules before any request.
+    """
+    row, err = _get_owned_link(code)
+    if err:
+        return err
+
+    result = check_link_health_by_id(
+        row["id"], app_hosts=get_request_app_hosts()
+    )
+    if result is None:
+        return problem_response(404, "Link not found")
+
+    updated = query_db(
+        f"SELECT {_LINK_FIELDS} FROM links WHERE id = ?",
+        [row["id"]],
+        one=True,
+    )
+    return (
+        jsonify(
+            {
+                "code": result["code"],
+                "link_id": result["link_id"],
+                "health_status": result["health_status"],
+                "last_http_status": result["last_http_status"],
+                "last_health_check_at": result["last_health_check_at"],
+                "error": result.get("error"),
+                "link": _serialize_link(updated) if updated else None,
+            }
+        ),
+        200,
+    )
+
+
+@api_bp.route("/analytics/overview", methods=["GET"])
+@api_key_required
+def analytics_overview():
+    """Return account-wide analytics for the authenticated user's links.
+
+    Visit totals respect the user's analytics retention window, matching
+    the per-link stats endpoint and the dashboard overview.
+    """
+    user_id = g.api_user["id"]
+    try:
+        retention_clause, retention_params = visit_retention_clause(
+            user_id, column="v.ts"
+        )
+        account_visits = (
+            " FROM visits v JOIN links l ON v.link_id = l.id "
+            "WHERE l.user_id = ?" + retention_clause
+        )
+        account_params = [user_id] + retention_params
+        totals = query_db(
+            "SELECT COUNT(*) AS total_clicks, "
+            "COUNT(DISTINCT v.session_id) AS unique_visitors, "
+            "SUM(CASE WHEN v.is_suspicious = 1 THEN 1 ELSE 0 END) "
+            "AS suspicious_clicks" + account_visits,
+            account_params,
+            one=True,
+        )
+        link_stats = query_db(
+            "SELECT state, COUNT(*) AS count FROM links "
+            "WHERE user_id = ? GROUP BY state",
+            [user_id],
+        )
+        daily = query_db(
+            "SELECT substr(v.ts, 1, 10) AS date, COUNT(*) AS count"
+            + account_visits
+            + " GROUP BY date ORDER BY date",
+            account_params,
+        )
+        # Per-link clicks need the retention clause on the visits alias
+        # inside the correlated subquery, so reuse the same fragment.
+        top_links = query_db(
+            "SELECT l.code, "
+            "(SELECT COUNT(*) FROM visits v "
+            f"WHERE v.link_id = l.id{retention_clause}) AS clicks "
+            "FROM links l WHERE l.user_id = ? "
+            "ORDER BY clicks DESC, l.created_at DESC, l.id DESC LIMIT 5",
+            retention_params + [user_id],
+        )
+    except Exception:
+        return problem_response(500, "Failed to fetch analytics overview")
+
+    status_counts = {row["state"]: row["count"] for row in link_stats}
+    return (
+        jsonify(
+            {
+                "total_links": sum(status_counts.values()),
+                "total_clicks": totals["total_clicks"] if totals else 0,
+                "unique_visitors": totals["unique_visitors"] if totals else 0,
+                "suspicious_clicks": (
+                    (totals["suspicious_clicks"] or 0) if totals else 0
+                ),
+                "status_counts": status_counts,
+                "daily_clicks": [dict(row) for row in daily],
+                "top_links": [dict(row) for row in top_links],
+            }
+        ),
+        200,
+    )
+
+
 @api_bp.route("/behavior-rules", methods=["GET"])
 @api_key_required
 def list_behavior_rules():
@@ -1086,6 +1202,16 @@ def _build_openapi_spec():
                         "created_at": {"type": "string"},
                         "expires_at": {"type": "string", "nullable": True},
                         "max_clicks": {"type": "integer", "nullable": True},
+                        "health_status": {
+                            "type": "string",
+                            "enum": ["healthy", "broken", "unreachable"],
+                            "nullable": True,
+                        },
+                        "last_http_status": {"type": "integer", "nullable": True},
+                        "last_health_check_at": {
+                            "type": "string",
+                            "nullable": True,
+                        },
                     },
                 },
                 "LinkCreate": {
@@ -1093,8 +1219,22 @@ def _build_openapi_spec():
                     "required": ["primary_url"],
                     "properties": {
                         "primary_url": {"type": "string", "format": "uri"},
-                        "returning_url": {"type": "string", "format": "uri"},
-                        "cta_url": {"type": "string", "format": "uri"},
+                        "returning_url": {
+                            "type": "string",
+                            "format": "uri",
+                            "nullable": True,
+                            "description": (
+                                "Optional; null or omitted defaults to primary_url."
+                            ),
+                        },
+                        "cta_url": {
+                            "type": "string",
+                            "format": "uri",
+                            "nullable": True,
+                            "description": (
+                                "Optional; null or omitted defaults to primary_url."
+                            ),
+                        },
                         "code": {"type": "string", "pattern": "^[A-Za-z0-9_-]{3,32}$"},
                         "behavior_rule": {
                             "type": "string",
@@ -1338,6 +1478,53 @@ def _build_openapi_spec():
                         "429": rate_limit_429,
                     },
                 },
+            },
+            "/links/{code}/check-health": {
+                "parameters": [
+                    {"name": "code", "in": "path", "required": True, "schema": {"type": "string"}}
+                ],
+                "post": {
+                    "summary": (
+                        "Probe an owned link's destination health on demand "
+                        "(SSRF-checked) and persist the result"
+                    ),
+                    "security": [{"bearerAuth": []}],
+                    "responses": {
+                        "200": {
+                            "description": (
+                                "Health check result with health_status, "
+                                "last_http_status, last_health_check_at, and "
+                                "the updated link"
+                            ),
+                            "headers": rate_limit_headers,
+                        },
+                        "401": {"description": "Unauthorized"},
+                        "403": {"description": "Forbidden"},
+                        "404": {"description": "Link not found"},
+                        "429": rate_limit_429,
+                    },
+                },
+            },
+            "/analytics/overview": {
+                "get": {
+                    "summary": (
+                        "Account-wide analytics overview for owned links, "
+                        "respecting the analytics retention window"
+                    ),
+                    "security": [{"bearerAuth": []}],
+                    "responses": {
+                        "200": {
+                            "description": (
+                                "Total links/clicks/visitors, suspicious "
+                                "clicks, status counts, daily clicks, and "
+                                "top links"
+                            ),
+                            "headers": rate_limit_headers,
+                        },
+                        "401": {"description": "Unauthorized"},
+                        "429": rate_limit_429,
+                    },
+                }
             },
             "/behavior-rules": {
                 "get": {

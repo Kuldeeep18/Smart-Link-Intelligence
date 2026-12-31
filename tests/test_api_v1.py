@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from datetime import timedelta
+from unittest import mock
 
 if not hasattr(hashlib, "scrypt"):
     hashlib.scrypt = lambda password, *, salt, n, r, p, maxmem=0, dklen=64: hashlib.pbkdf2_hmac(
@@ -876,6 +877,214 @@ class ApiV1Tests(unittest.TestCase):
         self.assertEqual(r4.status_code, 200)
         self.assertEqual(r4.headers.get("X-RateLimit-Remaining"), "1")
 
+    def test_create_link_explicit_null_optional_urls_default_to_primary(self):
+        token, _ = self._create_key_via_settings(self.client, self.alice_id, "Null URL Key")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        both_null = self.client.post(
+            "/api/v1/links",
+            json={
+                "primary_url": "https://example.com/primary",
+                "returning_url": None,
+                "cta_url": None,
+                "code": "null_both",
+            },
+            headers=headers,
+        )
+        self.assertEqual(both_null.status_code, 201)
+        link = both_null.get_json()["link"]
+        self.assertEqual(link["returning_url"], "https://example.com/primary")
+        self.assertEqual(link["cta_url"], "https://example.com/primary")
+
+        # One explicit null plus one explicit value: only the null defaults.
+        one_null = self.client.post(
+            "/api/v1/links",
+            json={
+                "primary_url": "https://example.com/one",
+                "returning_url": None,
+                "cta_url": "https://example.com/cta",
+                "code": "null_one",
+            },
+            headers=headers,
+        )
+        self.assertEqual(one_null.status_code, 201)
+        link = one_null.get_json()["link"]
+        self.assertEqual(link["returning_url"], "https://example.com/one")
+        self.assertEqual(link["cta_url"], "https://example.com/cta")
+
+        # Non-null invalid values are still rejected.
+        invalid = self.client.post(
+            "/api/v1/links",
+            json={
+                "primary_url": "https://example.com/bad",
+                "returning_url": "javascript:alert(1)",
+            },
+            headers=headers,
+        )
+        self.assertEqual(invalid.status_code, 400)
+
+    def test_check_health_endpoint_ownership_and_result(self):
+        alice_client = self.flask_app.test_client()
+        bob_client = self.flask_app.test_client()
+        alice_token, _ = self._create_key_via_settings(alice_client, self.alice_id, "Health Key")
+        bob_token, _ = self._create_key_via_settings(bob_client, self.bob_id, "Bob Health Key")
+        alice_headers = {"Authorization": f"Bearer {alice_token}"}
+        bob_headers = {"Authorization": f"Bearer {bob_token}"}
+
+        created = alice_client.post(
+            "/api/v1/links",
+            json={"primary_url": "https://example.com/health", "code": "health_link"},
+            headers=alice_headers,
+        )
+        self.assertEqual(created.status_code, 201)
+        link_id = created.get_json()["link"]["id"]
+
+        checked_at = utcnow().isoformat()
+
+        def fake_check(checked_link_id, app_hosts=None):
+            conn = sqlite3.connect(self.db_path)
+            conn.execute(
+                "UPDATE links SET health_status = ?, last_http_status = ?, "
+                "last_health_check_at = ? WHERE id = ?",
+                ("healthy", 200, checked_at, checked_link_id),
+            )
+            conn.commit()
+            conn.close()
+            return {
+                "link_id": checked_link_id,
+                "code": "health_link",
+                "health_status": "healthy",
+                "last_http_status": 200,
+                "last_health_check_at": checked_at,
+                "error": None,
+            }
+
+        with mock.patch(
+            "routes.api.check_link_health_by_id", side_effect=fake_check
+        ) as probe:
+            # Unauthenticated, non-owner, and missing-link requests never probe.
+            # (An invalid Bearer token: a tokenless POST is CSRF-blocked
+            # before auth runs, matching POST /api/v1/links.)
+            anon_client = self.flask_app.test_client()
+            self.assertEqual(
+                anon_client.post(
+                    "/api/v1/links/health_link/check-health",
+                    headers={"Authorization": "Bearer bad_token"},
+                ).status_code,
+                401,
+            )
+            self.assertEqual(
+                bob_client.post(
+                    "/api/v1/links/health_link/check-health", headers=bob_headers
+                ).status_code,
+                403,
+            )
+            self.assertEqual(
+                alice_client.post(
+                    "/api/v1/links/does_not_exist/check-health", headers=alice_headers
+                ).status_code,
+                404,
+            )
+            probe.assert_not_called()
+
+            resp = alice_client.post(
+                "/api/v1/links/health_link/check-health", headers=alice_headers
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        probe.assert_called_once()
+        self.assertEqual(probe.call_args.args[0], link_id)
+        self.assertIn("app_hosts", probe.call_args.kwargs)
+        body = resp.get_json()
+        self.assertEqual(body["code"], "health_link")
+        self.assertEqual(body["link_id"], link_id)
+        self.assertEqual(body["health_status"], "healthy")
+        self.assertEqual(body["last_http_status"], 200)
+        self.assertEqual(body["last_health_check_at"], checked_at)
+        self.assertIsNone(body["error"])
+        self.assertEqual(body["link"]["health_status"], "healthy")
+        self.assertEqual(body["link"]["last_http_status"], 200)
+        self.assertEqual(body["link"]["last_health_check_at"], checked_at)
+
+    def test_analytics_overview_respects_retention_and_ownership(self):
+        alice_client = self.flask_app.test_client()
+        bob_client = self.flask_app.test_client()
+        alice_token, _ = self._create_key_via_settings(alice_client, self.alice_id, "Overview Key")
+        bob_token, _ = self._create_key_via_settings(bob_client, self.bob_id, "Bob Overview Key")
+        alice_headers = {"Authorization": f"Bearer {alice_token}"}
+        bob_headers = {"Authorization": f"Bearer {bob_token}"}
+
+        link_ids = {}
+        for client, headers, code in (
+            (alice_client, alice_headers, "overview_a"),
+            (alice_client, alice_headers, "overview_b"),
+            (bob_client, bob_headers, "overview_bob"),
+        ):
+            created = client.post(
+                "/api/v1/links",
+                json={"primary_url": f"https://example.com/{code}", "code": code},
+                headers=headers,
+            )
+            self.assertEqual(created.status_code, 201)
+            link_ids[code] = created.get_json()["link"]["id"]
+
+        recent_ts = (utcnow() - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        old_ts = (utcnow() - timedelta(days=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "INSERT INTO user_preferences (user_id, analytics_retention) VALUES (?, ?)",
+            (self.alice_id, 30),
+        )
+        for code, session, ts, suspicious in (
+            ("overview_a", "s_recent", recent_ts, 0),
+            ("overview_a", "s_old", old_ts, 1),
+            ("overview_b", "s_recent", recent_ts, 1),
+            ("overview_bob", "s_bob", recent_ts, 0),
+        ):
+            conn.execute(
+                "INSERT INTO visits (link_id, session_id, ip_hash, ts, country, device, "
+                "is_suspicious) VALUES (?, ?, 'h', ?, 'India', 'Desktop', ?)",
+                (link_ids[code], session, ts, suspicious),
+            )
+        conn.commit()
+        conn.close()
+
+        self.assertEqual(alice_client.get("/api/v1/analytics/overview").status_code, 401)
+
+        resp = alice_client.get("/api/v1/analytics/overview", headers=alice_headers)
+        self.assertEqual(resp.status_code, 200)
+        overview = resp.get_json()
+        # Old (retention-expired) and Bob's visits are excluded.
+        self.assertEqual(overview["total_links"], 2)
+        self.assertEqual(overview["total_clicks"], 2)
+        self.assertEqual(overview["unique_visitors"], 1)
+        self.assertEqual(overview["suspicious_clicks"], 1)
+        self.assertEqual(overview["status_counts"], {"Active": 2})
+        self.assertEqual(
+            overview["daily_clicks"],
+            [{"date": recent_ts[:10], "count": 2}],
+        )
+        self.assertEqual(
+            {row["code"]: row["clicks"] for row in overview["top_links"]},
+            {"overview_a": 1, "overview_b": 1},
+        )
+
+        # Retention 0 means keep visits forever, so the old visit counts.
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "UPDATE user_preferences SET analytics_retention = 0 WHERE user_id = ?",
+            (self.alice_id,),
+        )
+        conn.commit()
+        conn.close()
+
+        forever = alice_client.get(
+            "/api/v1/analytics/overview", headers=alice_headers
+        ).get_json()
+        self.assertEqual(forever["total_clicks"], 3)
+        self.assertEqual(forever["unique_visitors"], 2)
+        self.assertEqual(forever["suspicious_clicks"], 2)
+
     def test_openapi_schema_and_documentation(self):
         spec_resp = self.client.get("/api/v1/openapi.json")
         self.assertEqual(spec_resp.status_code, 200)
@@ -887,17 +1096,33 @@ class ApiV1Tests(unittest.TestCase):
             "/links/bulk",
             "/links/{code}",
             "/links/{code}/stats",
+            "/links/{code}/check-health",
+            "/analytics/overview",
             "/behavior-rules",
             "/security-profiles",
             "/openapi.json",
         ):
             self.assertIn(path, spec["paths"])
+        self.assertIn("post", spec["paths"]["/links/{code}/check-health"])
+        self.assertIn("get", spec["paths"]["/analytics/overview"])
+
+        # Link schema must mirror _serialize_link(), health fields included.
+        link_props = spec["components"]["schemas"]["Link"]["properties"]
+        for field in ("health_status", "last_http_status", "last_health_check_at"):
+            self.assertIn(field, link_props)
+            self.assertTrue(link_props[field]["nullable"])
+        create_props = spec["components"]["schemas"]["LinkCreate"]["properties"]
+        for field in ("returning_url", "cta_url"):
+            self.assertTrue(create_props[field]["nullable"])
 
         doc_resp = self.client.get("/documentation")
         self.assertEqual(doc_resp.status_code, 200)
         doc_html = doc_resp.data.decode("utf-8")
         self.assertIn('id="api-v1"', doc_html)
         self.assertIn("/api/v1/openapi.json", doc_html)
+        self.assertIn("/api/v1/links/&lt;code&gt;/check-health", doc_html)
+        self.assertIn("/api/v1/analytics/overview", doc_html)
+        self.assertIn("health_status", doc_html)
 
     def test_rfc7807_problem_details_for_all_api_error_handlers(self):
         from flask import abort

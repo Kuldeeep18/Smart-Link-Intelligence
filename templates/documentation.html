@@ -942,7 +942,7 @@
                             <tr>
                                 <td><span class="badge bg-primary">POST</span></td>
                                 <td><code>/api/v1/links</code></td>
-                                <td>Create a link supporting <code>standard</code>, <code>progression</code>, and <code>password_protected</code> rules, <code>behavior_rule_id</code>, <code>security_profile_id</code>, <code>expires_at</code>, <code>max_clicks</code>, and Open Graph preview fields (<code>preview_title</code>, <code>preview_description</code>, <code>preview_image</code>).</td>
+                                <td>Create a link supporting <code>standard</code>, <code>progression</code>, and <code>password_protected</code> rules, <code>behavior_rule_id</code>, <code>security_profile_id</code>, <code>expires_at</code>, <code>max_clicks</code>, and Open Graph preview fields (<code>preview_title</code>, <code>preview_description</code>, <code>preview_image</code>). Optional <code>returning_url</code> / <code>cta_url</code> may be omitted or sent as explicit <code>null</code>; both default to <code>primary_url</code>.</td>
                             </tr>
                             <tr>
                                 <td><span class="badge bg-success">GET</span></td>
@@ -963,6 +963,16 @@
                                 <td><span class="badge bg-success">GET</span></td>
                                 <td><code>/api/v1/links/&lt;code&gt;/stats</code></td>
                                 <td>Fetch total clicks, unique visitors, suspicious clicks, top countries, and top devices.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge bg-primary">POST</span></td>
+                                <td><code>/api/v1/links/&lt;code&gt;/check-health</code></td>
+                                <td>Probe an owned link's destination on demand (SSRF-checked, including redirect hops), persist <code>health_status</code>, <code>last_http_status</code>, and <code>last_health_check_at</code>, and return the result with the updated link. These health fields are also included in every link response.</td>
+                            </tr>
+                            <tr>
+                                <td><span class="badge bg-success">GET</span></td>
+                                <td><code>/api/v1/analytics/overview</code></td>
+                                <td>Fetch account-wide totals for your links (total links, clicks, unique visitors, suspicious clicks, status counts, daily clicks, and top links), respecting your analytics retention window.</td>
                             </tr>
                             <tr>
                                 <td><span class="badge bg-primary">POST</span></td>
