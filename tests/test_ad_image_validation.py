@@ -87,8 +87,18 @@ class UploadedAdImageTests(unittest.TestCase):
             )
         """)
         conn.execute(
-            "INSERT INTO users (username, email, password_hash, membership_tier) VALUES (?, ?, ?, ?)",
-            ("alice", "alice@example.com", "hash", "elite_pro"),
+            """
+            INSERT INTO users (
+                username, email, password_hash, membership_tier, premium_expires_at
+            ) VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                "alice",
+                "alice@example.com",
+                "hash",
+                "elite_pro",
+                "2099-12-31T23:59:59+00:00",
+            ),
         )
         self.user_id = conn.execute(
             "SELECT id FROM users WHERE username = 'alice'"
