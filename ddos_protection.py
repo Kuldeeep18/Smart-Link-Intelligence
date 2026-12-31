@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from collections import OrderedDict
 import threading
 import hashlib
+import logging
 import math
 from flask import Blueprint, render_template, request, redirect, url_for, flash, abort, g
 from functools import wraps
@@ -13,6 +14,8 @@ from database import query_db, execute_db
 from config import DATABASE, MEMBERSHIP_TIERS
 from rate_limiter import MemoryRateLimitStore, _normalize_ip_key, create_rate_limit_store
 from utils import hash_value, _env_int, get_effective_tier, utcnow
+
+logger = logging.getLogger(__name__)
 
 # Create Blueprint for DDoS protection routes
 ddos_bp = Blueprint('ddos', __name__, url_prefix='/ddos-protection')
@@ -324,6 +327,7 @@ class DDoSProtection:
             """, [protection_level, utcnow().isoformat(), link_id])
             
             self._log_ddos_event(link_id, 'link_disabled', 5)
+            self._notify_ddos_webhook(link_id, 'link_disabled', 5)
             return 'link_disabled'
             
         elif protection_level >= 4:
@@ -335,6 +339,7 @@ class DDoSProtection:
             """, [protection_level, utcnow().isoformat(), link_id])
             
             self._log_ddos_event(link_id, 'temporary_disable', 4)
+            self._notify_ddos_webhook(link_id, 'temporary_disable', 4)
             return 'temporary_disabled'
             
         elif protection_level >= 3:
@@ -346,6 +351,7 @@ class DDoSProtection:
             """, [protection_level, link_id])
             
             self._log_ddos_event(link_id, 'captcha_required', 3)
+            self._notify_ddos_webhook(link_id, 'captcha_required', 3)
             return 'captcha_required'
         
         return 'normal'
@@ -397,6 +403,53 @@ class DDoSProtection:
             VALUES (?, ?, ?, ?, ?, ?)
         """, [link_id, event_type, severity, ip_address, 
               utcnow().isoformat(), severity])
+
+    def _notify_ddos_webhook(self, link_id, event_type, protection_level):
+        """Queue an SSRF-validated webhook alert for Elite Pro owners with webhooks enabled."""
+        try:
+            row = query_db(
+                """
+                SELECT l.id AS link_id, l.code, l.auto_disabled,
+                       u.id AS user_id, u.membership_tier, u.is_premium,
+                       u.premium_expires_at, u.ddos_webhook_url, u.ddos_webhook_enabled
+                FROM links l
+                JOIN users u ON l.user_id = u.id
+                WHERE l.id = ?
+                """,
+                [link_id],
+                one=True,
+            )
+            if not row:
+                return
+            owner = dict(row)
+            if get_effective_tier(owner) != "elite_pro":
+                return
+            if not owner.get("ddos_webhook_enabled") or not owner.get("ddos_webhook_url"):
+                return
+
+            from webhook_alerts import enqueue_ddos_webhook
+
+            payload = {
+                "link_id": owner["link_id"],
+                "link_code": owner["code"],
+                "event_type": event_type,
+                "protection_level": int(protection_level),
+                "auto_disabled": bool(owner["auto_disabled"]),
+            }
+            enqueue_ddos_webhook(
+                user_id=owner["user_id"],
+                link_id=owner["link_id"],
+                event_type=f"ddos.{event_type}",
+                payload=payload,
+                db_path=self.db_path,
+            )
+        except Exception:
+            logger.warning(
+                "Failed to enqueue DDoS webhook alert for link_id=%s event=%s",
+                link_id,
+                event_type,
+                exc_info=True,
+            )
     
     def _reset_protection(self, link_id):
         """Reset protection level for a link"""

@@ -232,6 +232,80 @@
           {% endif %}
         </div>
       </div>
+
+      <!-- DDoS Webhook Alerts (Elite Pro) -->
+      <div class="card shadow-sm border-0 mb-4" id="ddosWebhookCard">
+        <div class="card-header bg-secondary text-white d-flex justify-content-between align-items-center">
+          <h5 class="mb-0">
+            <i class="bi bi-broadcast me-2"></i>DDoS Webhook Alerts
+          </h5>
+          <span class="badge bg-light text-dark">Elite Pro</span>
+        </div>
+        <div class="card-body p-4">
+          {% if effective_tier == 'elite_pro' %}
+            {% if not webhook_encryption_configured %}
+            <div class="alert alert-warning small" role="alert">
+              <i class="bi bi-exclamation-triangle me-1"></i>
+              Server secret encryption is not configured (<code>WEBHOOK_ENCRYPTION_KEY</code> or a non-default <code>FLASK_SECRET</code> is required to save signing secrets).
+            </div>
+            {% endif %}
+            <div id="webhookFeedback" class="alert d-none small" role="status" aria-live="polite"></div>
+            <form id="ddosWebhookForm" novalidate>
+              <div class="mb-3">
+                <label for="webhookUrl" class="form-label fw-semibold">Webhook URL</label>
+                <input type="url" class="form-control" id="webhookUrl" name="url"
+                  maxlength="2048"
+                  value="{{ webhook_config.url }}"
+                  placeholder="https://example.com/webhooks/ddos">
+                <div class="form-text">
+                  Public <code>http://</code> or <code>https://</code> endpoint on port 80 or 443. Private, loopback, link-local, and non-global IPs are blocked.
+                </div>
+              </div>
+              <div class="mb-3">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <label for="webhookSecret" class="form-label fw-semibold mb-0">Signing Secret</label>
+                  <span id="webhookSecretBadge" class="badge {{ 'bg-success' if webhook_config.has_secret else 'bg-secondary' }}">
+                    {{ 'Secret configured' if webhook_config.has_secret else 'No secret set' }}
+                  </span>
+                </div>
+                <input type="password" class="form-control" id="webhookSecret" name="secret"
+                  autocomplete="new-password"
+                  minlength="16"
+                  maxlength="256"
+                  placeholder="{{ 'Configured — leave blank to keep current secret' if webhook_config.has_secret else 'Enter at least 16 characters' }}">
+                <div class="form-text">
+                  Stored encrypted and never shown again. Deliveries are signed with HMAC-SHA256 in the <code>X-SLI-Signature</code> header.
+                </div>
+              </div>
+              <div class="form-check form-switch mb-4">
+                <input class="form-check-input" type="checkbox" id="webhookEnabled" name="enabled"
+                  {% if webhook_config.enabled %}checked{% endif %}>
+                <label class="form-check-label fw-semibold" for="webhookEnabled">
+                  Enable real-time DDoS webhook alerts
+                </label>
+              </div>
+              <div class="d-flex flex-wrap gap-2">
+                <button type="submit" class="btn btn-primary" id="saveWebhookBtn">
+                  <i class="bi bi-check-circle me-1"></i>Save Webhook
+                </button>
+                <button type="button" class="btn btn-outline-secondary" id="testWebhookBtn">
+                  <i class="bi bi-send me-1"></i>Send Test
+                </button>
+                <button type="button" class="btn btn-outline-danger ms-auto" id="deleteWebhookBtn">
+                  <i class="bi bi-trash me-1"></i>Remove
+                </button>
+              </div>
+            </form>
+          {% else %}
+            <p class="text-muted mb-2">
+              Receive signed real-time JSON webhook notifications when DDoS protection escalates or auto-disables a link.
+            </p>
+            <a href="{{ url_for('user.upgrade') }}" class="btn btn-outline-primary btn-sm">
+              <i class="bi bi-shield-fill-check me-1"></i>Upgrade to Elite Pro
+            </a>
+          {% endif %}
+        </div>
+      </div>
     </div>
 
     <!-- Account Stats & Actions -->

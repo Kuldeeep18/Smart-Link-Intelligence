@@ -9,9 +9,27 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, render_template, request, redirect, url_for, flash, g, session, jsonify
 from werkzeug.security import check_password_hash, generate_password_hash
 from decorators import login_required
-from database import query_db, execute_db,get_db, get_user_preferences, save_user_preferences
+from database import (
+    query_db,
+    execute_db,
+    get_db,
+    get_user_preferences,
+    save_user_preferences,
+    get_user_webhook_config,
+    get_user_webhook_delivery_config,
+    save_user_webhook_config,
+    delete_user_webhook_config,
+)
 from config import MEMBERSHIP_TIERS
 from utils import validate_password_strength, get_effective_tier
+from webhook_alerts import (
+    WebhookEncryptionKeyError,
+    WebhookValidationError,
+    deliver_webhook_event,
+    encrypt_webhook_secret,
+    is_webhook_encryption_configured,
+    validate_webhook_url,
+)
 
 user_bp = Blueprint('user', __name__)
 
@@ -39,7 +57,9 @@ def settings():
 
     return render_template("settings.html", total_links=total_links, total_clicks=total_clicks,
                            preferences=get_user_preferences(g.user["id"]),
-                           api_keys=api_keys, new_api_key=new_api_key)
+                           api_keys=api_keys, new_api_key=new_api_key,
+                           webhook_config=get_user_webhook_config(g.user["id"]),
+                           webhook_encryption_configured=is_webhook_encryption_configured())
 
 
 @user_bp.route("/settings/api-keys", methods=["GET"])
@@ -108,6 +128,179 @@ def revoke_api_key(key_id):
         )
         flash("API key revoked", "info")
     return redirect(url_for("user.settings"))
+
+
+def _require_elite_pro_webhook_api():
+    """Return a JSON (401/403) error response unless the caller is an active Elite Pro user."""
+    if not g.get("user"):
+        return jsonify({"success": False, "error": "Authentication required"}), 401
+    if get_effective_tier(dict(g.user)) != "elite_pro":
+        return jsonify({
+            "success": False,
+            "error": "DDoS webhook alerts are exclusive to Elite Pro accounts.",
+        }), 403
+    return None
+
+
+@user_bp.route("/settings/webhook", methods=["GET"])
+def get_webhook_settings():
+    """Return the current Elite Pro user's safe DDoS webhook configuration."""
+    err = _require_elite_pro_webhook_api()
+    if err is not None:
+        return err
+    cfg = get_user_webhook_config(g.user["id"])
+    cfg["encryption_configured"] = is_webhook_encryption_configured()
+    return jsonify({"success": True, "webhook": cfg}), 200
+
+
+@user_bp.route("/settings/webhook", methods=["POST", "PUT"])
+def save_webhook_settings():
+    """Validate and save DDoS webhook settings for an Elite Pro user."""
+    err = _require_elite_pro_webhook_api()
+    if err is not None:
+        return err
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"success": False, "error": "Request body must be a JSON object."}), 400
+
+    raw_url = data.get("url", "")
+    if not isinstance(raw_url, str):
+        return jsonify({"success": False, "error": "Webhook URL must be a string."}), 400
+    url = raw_url.strip()
+
+    raw_enabled = data.get("enabled", False)
+    if not isinstance(raw_enabled, bool):
+        return jsonify({"success": False, "error": "enabled must be a boolean."}), 400
+    enabled = raw_enabled
+
+    raw_clear_secret = data.get("clear_secret", False)
+    if not isinstance(raw_clear_secret, bool):
+        return jsonify({"success": False, "error": "clear_secret must be a boolean."}), 400
+    clear_secret = raw_clear_secret
+
+    raw_secret = data.get("secret", None)
+    new_secret = None
+    if raw_secret is not None:
+        if not isinstance(raw_secret, str):
+            return jsonify({"success": False, "error": "Signing secret must be a string."}), 400
+        stripped = raw_secret.strip()
+        if stripped:
+            if len(stripped) < 16:
+                return jsonify({
+                    "success": False,
+                    "error": "Signing secret must be at least 16 characters.",
+                }), 400
+            if len(stripped) > 256:
+                return jsonify({
+                    "success": False,
+                    "error": "Signing secret must be at most 256 characters.",
+                }), 400
+            new_secret = stripped
+
+    existing = get_user_webhook_config(g.user["id"])
+    has_secret_after = bool(new_secret) or (existing["has_secret"] and not clear_secret)
+
+    if url:
+        try:
+            url, _ = validate_webhook_url(url, resolve_dns=True)
+        except WebhookValidationError as exc:
+            return jsonify({"success": False, "error": str(exc)}), 400
+
+    if enabled:
+        if not url:
+            return jsonify({
+                "success": False,
+                "error": "A valid webhook URL is required when enabling alerts.",
+            }), 400
+        if not has_secret_after:
+            return jsonify({
+                "success": False,
+                "error": "A signing secret is required when enabling webhook alerts.",
+            }), 400
+
+    secret_enc = None
+    if new_secret is not None:
+        try:
+            secret_enc = encrypt_webhook_secret(new_secret)
+        except WebhookEncryptionKeyError as exc:
+            return jsonify({"success": False, "error": str(exc)}), 503
+        clear_secret = False
+
+    save_user_webhook_config(
+        g.user["id"],
+        url=url,
+        enabled=enabled,
+        secret_enc=secret_enc,
+        clear_secret=clear_secret,
+    )
+
+    from admin_panel import track_user_activity
+    track_user_activity(g.user["id"], "update_webhook", "Updated DDoS webhook settings")
+
+    updated = get_user_webhook_config(g.user["id"])
+    updated["encryption_configured"] = is_webhook_encryption_configured()
+    return jsonify({
+        "success": True,
+        "message": "Webhook settings saved.",
+        "webhook": updated,
+    }), 200
+
+
+@user_bp.route("/settings/webhook", methods=["DELETE"])
+def remove_webhook_settings():
+    """Delete the current user's DDoS webhook URL and signing secret."""
+    if not g.get("user"):
+        return jsonify({"success": False, "error": "Authentication required"}), 401
+
+    delete_user_webhook_config(g.user["id"])
+    from admin_panel import track_user_activity
+    track_user_activity(g.user["id"], "delete_webhook", "Removed DDoS webhook settings")
+
+    cfg = get_user_webhook_config(g.user["id"])
+    cfg["encryption_configured"] = is_webhook_encryption_configured()
+    return jsonify({
+        "success": True,
+        "message": "Webhook settings removed.",
+        "webhook": cfg,
+    }), 200
+
+
+@user_bp.route("/settings/webhook/test", methods=["POST"])
+def test_webhook_settings():
+    """Send a signed test webhook event to the user's configured DDoS webhook URL."""
+    err = _require_elite_pro_webhook_api()
+    if err is not None:
+        return err
+
+    delivery_cfg = get_user_webhook_delivery_config(g.user["id"])
+    if not delivery_cfg:
+        return jsonify({
+            "success": False,
+            "error": "Save and enable a webhook URL with a signing secret before testing.",
+        }), 400
+
+    result = deliver_webhook_event(
+        delivery_cfg["url"],
+        delivery_cfg["secret"],
+        "ddos.test",
+        {
+            "message": "Smart Link Intelligence webhook test delivery.",
+            "user_id": g.user["id"],
+        },
+        max_retries=0,
+    )
+    if result["ok"]:
+        return jsonify({
+            "success": True,
+            "message": f"Test webhook delivered (HTTP {result['status_code']}).",
+            "result": result,
+        }), 200
+    return jsonify({
+        "success": False,
+        "error": result["error"] or "Test webhook delivery failed.",
+        "result": result,
+    }), 502
 
 
 @user_bp.route("/settings/update", methods=["POST"])

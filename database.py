@@ -85,7 +85,11 @@ def ensure_db():
             created_at TEXT DEFAULT (datetime('now')),
             is_premium INTEGER DEFAULT 0,
             premium_expires_at TEXT,
-            membership_tier TEXT DEFAULT 'free'
+            membership_tier TEXT DEFAULT 'free',
+            ddos_webhook_url TEXT,
+            ddos_webhook_secret_enc TEXT,
+            ddos_webhook_enabled INTEGER DEFAULT 0,
+            ddos_webhook_updated_at TEXT
         )
     """)
 
@@ -224,6 +228,10 @@ def ensure_db():
     ensure_column("links", "password_hash", "password_hash TEXT")
     ensure_column("users", "membership_tier", "membership_tier TEXT DEFAULT 'free'")
     ensure_column("users", "premium_expires_at", "premium_expires_at TEXT")
+    ensure_column("users", "ddos_webhook_url", "ddos_webhook_url TEXT")
+    ensure_column("users", "ddos_webhook_secret_enc", "ddos_webhook_secret_enc TEXT")
+    ensure_column("users", "ddos_webhook_enabled", "ddos_webhook_enabled INTEGER DEFAULT 0")
+    ensure_column("users", "ddos_webhook_updated_at", "ddos_webhook_updated_at TEXT")
     ensure_column("links", "expires_at", "expires_at TEXT")
     ensure_column("links", "max_clicks", "max_clicks INTEGER")
     ensure_column("links", "security_profile_id", "security_profile_id INTEGER")
@@ -436,4 +444,106 @@ def prune_expired_visits(user_id=None):
         "WHERE substr(replace(ts, 'T', ' '), 1, 19) < ? AND link_id IN "
         "(SELECT id FROM links WHERE user_id = ?)",
         [cutoff, user_id],
+    )
+
+
+def get_user_webhook_config(user_id):
+    """Return a user's safe webhook settings (never exposes the signing secret)."""
+    row = query_db(
+        "SELECT ddos_webhook_url, ddos_webhook_secret_enc, ddos_webhook_enabled, "
+        "ddos_webhook_updated_at FROM users WHERE id = ?",
+        [user_id],
+        one=True,
+    )
+    if row is None:
+        return {
+            "url": "",
+            "enabled": False,
+            "has_secret": False,
+            "updated_at": None,
+        }
+    return {
+        "url": row["ddos_webhook_url"] or "",
+        "enabled": bool(row["ddos_webhook_enabled"]),
+        "has_secret": bool(row["ddos_webhook_secret_enc"]),
+        "updated_at": row["ddos_webhook_updated_at"],
+    }
+
+
+def get_user_webhook_delivery_config(user_id, *, database=None):
+    """Return decrypted webhook delivery config when enabled and valid, else None."""
+    import logging
+
+    if database is None:
+        row = query_db(
+            "SELECT ddos_webhook_url, ddos_webhook_secret_enc, ddos_webhook_enabled "
+            "FROM users WHERE id = ?",
+            [user_id],
+            one=True,
+        )
+    else:
+        conn = connect_db(database)
+        try:
+            row = conn.execute(
+                "SELECT ddos_webhook_url, ddos_webhook_secret_enc, ddos_webhook_enabled "
+                "FROM users WHERE id = ?",
+                [user_id],
+            ).fetchone()
+        finally:
+            conn.close()
+
+    if not row or not row["ddos_webhook_enabled"]:
+        return None
+    url = (row["ddos_webhook_url"] or "").strip()
+    secret_enc = row["ddos_webhook_secret_enc"]
+    if not url or not secret_enc:
+        return None
+
+    from webhook_alerts import decrypt_webhook_secret
+
+    try:
+        secret = decrypt_webhook_secret(secret_enc)
+    except Exception:
+        logging.getLogger(__name__).warning(
+            "Failed to decrypt DDoS webhook secret for user_id=%s",
+            user_id,
+            exc_info=True,
+        )
+        return None
+    return {"url": url, "secret": secret, "enabled": True}
+
+
+def save_user_webhook_config(user_id, url, enabled, secret_enc=None, *, clear_secret=False):
+    """Save a user's DDoS webhook URL, enabled flag, and optional encrypted secret."""
+    normalized_url = (url or "").strip() or None
+    enabled_int = 1 if enabled else 0
+    if clear_secret:
+        execute_db(
+            "UPDATE users SET ddos_webhook_url = ?, ddos_webhook_enabled = ?, "
+            "ddos_webhook_secret_enc = NULL, ddos_webhook_updated_at = datetime('now') "
+            "WHERE id = ?",
+            [normalized_url, enabled_int, user_id],
+        )
+    elif secret_enc is not None:
+        execute_db(
+            "UPDATE users SET ddos_webhook_url = ?, ddos_webhook_enabled = ?, "
+            "ddos_webhook_secret_enc = ?, ddos_webhook_updated_at = datetime('now') "
+            "WHERE id = ?",
+            [normalized_url, enabled_int, secret_enc, user_id],
+        )
+    else:
+        execute_db(
+            "UPDATE users SET ddos_webhook_url = ?, ddos_webhook_enabled = ?, "
+            "ddos_webhook_updated_at = datetime('now') WHERE id = ?",
+            [normalized_url, enabled_int, user_id],
+        )
+
+
+def delete_user_webhook_config(user_id):
+    """Clear a user's DDoS webhook URL, encrypted secret, and disable alerts."""
+    execute_db(
+        "UPDATE users SET ddos_webhook_url = NULL, ddos_webhook_secret_enc = NULL, "
+        "ddos_webhook_enabled = 0, ddos_webhook_updated_at = datetime('now') "
+        "WHERE id = ?",
+        [user_id],
     )
