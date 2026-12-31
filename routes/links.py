@@ -803,7 +803,7 @@ def redirect_link(code):
     if ddos_response is not None:
         return ddos_response
 
-    if link["state"] == "Inactive":
+    if link["state"] == "Inactive" and link["auto_disabled"]:
         return _link_unavailable_response("This link is no longer active.")
 
     sess_id = ensure_session()
@@ -1110,7 +1110,7 @@ def password_protected(code):
         if ddos_response is not None:
             return ddos_response
 
-        if link["state"] == "Inactive":
+        if link["state"] == "Inactive" and link["auto_disabled"]:
             return _link_unavailable_response("This link is no longer active.")
 
         if request.method == "POST":
