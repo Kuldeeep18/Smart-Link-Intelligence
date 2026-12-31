@@ -8,6 +8,7 @@ import ipaddress
 import logging
 import os
 import re
+import secrets
 import socket
 import string
 import threading
@@ -507,6 +508,36 @@ def ensure_session() -> str:
     sess_id = str(uuid.uuid4())
     session["sid"] = sess_id
     return sess_id
+
+
+def rotate_auth_session(preserve_keys=()) -> None:
+    """Clear pre-auth session state and rotate CSRF token and visitor sid."""
+    preserved = {
+        key: session[key]
+        for key in preserve_keys
+        if session.get(key)
+    }
+    session.clear()
+    session.permanent = False
+    for key, value in preserved.items():
+        session[key] = value
+    session["_csrf_token"] = secrets.token_urlsafe(32)
+    session["sid"] = str(uuid.uuid4())
+    session.modified = True
+
+
+def clear_auth_session(preserve_keys=()) -> None:
+    """Clear session state and permanent flag on logout, preserving specified keys."""
+    preserved = {
+        key: session[key]
+        for key in preserve_keys
+        if session.get(key)
+    }
+    session.clear()
+    session.permanent = False
+    for key, value in preserved.items():
+        session[key] = value
+    session.modified = True
 
 
 def get_link_password_hash(link):

@@ -263,6 +263,29 @@ class FeedbackTests(AdminTestCase):
             self.sql("SELECT status, admin_response, responded_by FROM feedbacks"),
             [("responded", "Thanks", "Admin")])
 
+    def test_feedback_page_exposes_response_form(self):
+        page = self.client.get("/admin/feedbacks?status=new")
+        self.assertEqual(page.status_code, 200)
+        body = page.get_data(as_text=True)
+        self.assertIn(f'id="response-form-{self.feedback}"', body)
+        self.assertIn('name="response"', body)
+        self.assertIn('name="csrf_token"', body)
+        self.assertIn('class="alert alert-danger response-error"', body)
+        self.assertIn('Respond', body)
+
+    def test_responded_page_displays_saved_response(self):
+        reply = "Thank you for reporting this."
+        self.assertEqual(
+            self.client.post(self.url("respond"), data={"response": reply}).status_code,
+            200,
+        )
+        page = self.client.get("/admin/feedbacks?status=responded")
+        self.assertEqual(page.status_code, 200)
+        body = page.get_data(as_text=True)
+        self.assertIn(reply, body)
+        self.assertIn("Responded", body)
+        self.assertEqual(self.status(), "responded")
+
     def test_delete(self):
         self.assertEqual(self.client.post(self.url("delete")).status_code, 200)
         self.assertEqual(self.sql("SELECT id FROM feedbacks"), [])

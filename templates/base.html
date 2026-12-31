@@ -193,11 +193,11 @@
             </div>
             <div class="row g-3 mb-3">
               <div class="col-md-6">
-                <label class="form-label fw-semibold">Custom Alias (Optional)</label>
-                <input type="text" name="code" class="form-control" placeholder="my-custom-link" maxlength="24">
+                <label class="form-label fw-semibold" for="quickCustomAlias">Custom Alias (Optional)</label>
+                <input type="text" name="code" id="quickCustomAlias" class="form-control" placeholder="my-custom-link" maxlength="24">
               </div>
               <div class="col-md-6">
-                <label class="form-label fw-semibold">Behavior Rule</label>
+                <label class="form-label fw-semibold" for="modalBehaviorRule">Behavior Rule</label>
                 <select class="form-select" name="behavior_rule" id="modalBehaviorRule" onchange="toggleModalFields()">
                   <option value="standard" selected>Standard Redirect</option>
                   <option value="progression" {% if g.user and effective_tier == 'free' %}disabled{% endif %}>

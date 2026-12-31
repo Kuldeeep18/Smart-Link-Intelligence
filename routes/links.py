@@ -13,6 +13,7 @@ import hmac
 import io
 import secrets
 import time
+import unicodedata
 from urllib.parse import urlparse
 from datetime import date, datetime, timedelta, timezone
 from collections import Counter
@@ -37,6 +38,9 @@ from utils import (
 )
 
 links_bp = Blueprint('links', __name__)
+
+PREVIEW_TITLE_MAX_LENGTH = 200
+PREVIEW_DESCRIPTION_MAX_LENGTH = 1000
 
 CAPTCHA_TTL_SECONDS = 300          # 5 minutes
 CAPTCHA_VERIFIED_TTL_SECONDS = 600 # 10 minutes
@@ -282,6 +286,21 @@ def create():
     print("Create route called")  # Debug
     data = {k: (request.form.get(k) or "").strip() for k in request.form.keys()}
     print(f"Form data: {data}")  # Debug
+
+    preview_title, error = _clean_preview_text(
+        data.get("preview_title"), PREVIEW_TITLE_MAX_LENGTH, "Preview title"
+    )
+    if error:
+        return error, 400
+    preview_description, error = _clean_preview_text(
+        data.get("preview_description"),
+        PREVIEW_DESCRIPTION_MAX_LENGTH,
+        "Preview description",
+    )
+    if error:
+        return error, 400
+    data["preview_title"] = preview_title or ""
+    data["preview_description"] = preview_description or ""
     
     user_dict = dict(g.user) if g.user else {}
     user_tier = get_effective_tier(user_dict)
@@ -331,6 +350,9 @@ def create():
         return redirect(url_for("main.index"))
 
     code = data.get("code") or generate_code()
+    if data.get("code") and not re.match(r"^[A-Za-z0-9_-]{3,32}$", code):
+        flash("Invalid code format. Use 3-32 alphanumeric characters, underscores, or hyphens.", "danger")
+        return redirect(url_for("main.index"))
     if query_db("SELECT id FROM links WHERE code = ?", [code], one=True):
         flash("Code already exists, please choose another", "danger")
         return redirect(url_for("main.index"))
@@ -354,14 +376,22 @@ def create():
     # Get behavior rule ID (optional)
     behavior_rule_id = data.get("behavior_rule_id")
     if behavior_rule_id:
-        behavior_rule_id = int(behavior_rule_id)
+        try:
+            behavior_rule_id = int(behavior_rule_id)
+        except ValueError:
+            flash("Invalid behavior rule ID", "danger")
+            behavior_rule_id = None
     else:
         behavior_rule_id = None
 
     # Get security profile ID (Elite Pro only)
     security_profile_id = data.get("security_profile_id")
     if security_profile_id and user_tier == "elite_pro":
-        security_profile_id = int(security_profile_id)
+        try:
+            security_profile_id = int(security_profile_id)
+        except ValueError:
+            flash("Invalid security profile ID", "danger")
+            security_profile_id = None
     else:
         security_profile_id = None
 
@@ -378,8 +408,8 @@ def create():
 
     # Handle social share preview image / logo upload
     preview_image = None
-    preview_title = data.get("preview_title", "").strip() or None
-    preview_description = data.get("preview_description", "").strip() or None
+    preview_title = preview_title or None
+    preview_description = preview_description or None
     
     uploaded_preview_path = None
     if "preview_image" in request.files:
@@ -1639,7 +1669,10 @@ def _clean_preview_text(value, limit, label):
         return None, None
     if not isinstance(value, str):
         return None, f"{label} must be text"
-    cleaned = value.strip()
+    cleaned = "".join(
+        char for char in value
+        if unicodedata.category(char) != "Cc" or char in "\r\n"
+    ).strip()
     if len(cleaned) > limit:
         return None, f"{label} must be at most {limit} characters"
     return cleaned or None, None
@@ -1878,8 +1911,8 @@ def update_link():
         # rule / security profile, and expiration. Only keys present in the
         # payload are changed, so existing clients keep their current behavior.
         for key, limit, label, column in (
-            ("preview_title", 200, "Preview title", "preview_title"),
-            ("preview_description", 500, "Preview description", "preview_description"),
+            ("preview_title", PREVIEW_TITLE_MAX_LENGTH, "Preview title", "preview_title"),
+            ("preview_description", PREVIEW_DESCRIPTION_MAX_LENGTH, "Preview description", "preview_description"),
         ):
             if key in data:
                 cleaned, error = _clean_preview_text(data.get(key), limit, label)

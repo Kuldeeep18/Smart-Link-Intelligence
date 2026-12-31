@@ -125,6 +125,73 @@ class LinkInputCleanupTests(unittest.TestCase):
         conn.close()
         self.assertEqual(count, 0)
 
+    def test_create_sanitizes_preview_text_and_rejects_overlong_values(self):
+        valid = self.client.post(
+            "/create",
+            data={
+                "primary_url": "https://example.com",
+                "behavior_rule": "standard",
+                "code": "clean-text",
+                "preview_title": "  Café\u0000 title  ",
+                "preview_description": "First line\nSecond line\u0007",
+            },
+            follow_redirects=False,
+        )
+        self.assertEqual(valid.status_code, 302)
+
+        conn = self._conn()
+        row = conn.execute(
+            "SELECT preview_title, preview_description FROM links WHERE code = ?",
+            ("clean-text",),
+        ).fetchone()
+        conn.close()
+        self.assertEqual(row, ("Café title", "First line\nSecond line"))
+
+        for code, field, value in (
+            ("long-title", "preview_title", "x" * 201),
+            ("long-desc", "preview_description", "x" * 1001),
+        ):
+            response = self.client.post(
+                "/create",
+                data={
+                    "primary_url": "https://example.com",
+                    "behavior_rule": "standard",
+                    "code": code,
+                    field: value,
+                },
+                follow_redirects=False,
+            )
+            self.assertEqual(response.status_code, 400, response.get_data(as_text=True))
+            conn = self._conn()
+            count = conn.execute(
+                "SELECT COUNT(*) FROM links WHERE code = ?", (code,)
+            ).fetchone()[0]
+            conn.close()
+            self.assertEqual(count, 0)
+
+    def test_create_preview_validation_runs_before_upload(self):
+        response = self.client.post(
+            "/create",
+            data={
+                "primary_url": "https://example.com",
+                "behavior_rule": "standard",
+                "code": "long-upload-title",
+                "preview_title": "x" * 201,
+                "preview_image": (io.BytesIO(b"png"), "pic.png"),
+            },
+            content_type="multipart/form-data",
+            follow_redirects=False,
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(os.listdir(self.upload_dir), [])
+        conn = self._conn()
+        count = conn.execute(
+            "SELECT COUNT(*) FROM links WHERE code = ?", ("long-upload-title",)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(count, 0)
+
     def test_delete_link_removes_unreferenced_preview_upload(self):
         filename = "preview_del_1.png"
         path = os.path.join(self.upload_dir, filename)

@@ -5,20 +5,20 @@
   <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
       <h2 class="fw-bold mb-1">
-        <i class="bi bi-megaphone text-primary me-2"></i>Create Personalized Ads
+        <i class="bi bi-megaphone text-primary me-2" aria-hidden="true"></i>Create Personalized Ads
       </h2>
       <p class="text-muted mb-0">Design custom ads that will be shown to non-premium users visiting your links</p>
     </div>
     <div class="text-end">
       <span class="badge bg-info">
-        <i class="bi bi-info-circle me-1"></i>Shown to Free Users Only
+        <i class="bi bi-info-circle me-1" aria-hidden="true"></i>Shown to Free Users Only
       </span>
     </div>
   </div>
 
   <!-- Info Alert -->
   <div class="alert alert-info d-flex align-items-start mb-4">
-    <i class="bi bi-lightbulb-fill text-info me-3 mt-1"></i>
+    <i class="bi bi-lightbulb-fill text-info me-3 mt-1" aria-hidden="true"></i>
     <div>
       <h6 class="alert-heading mb-2">How Personalized Ads Work</h6>
       <p class="mb-2">Your custom ads will be displayed to non-premium users when they visit shortened links. The grid
@@ -43,7 +43,7 @@
     <div class="col-md-3">
       <div class="card bg-primary text-white">
         <div class="card-body text-center">
-          <i class="bi bi-collection fs-2 mb-2"></i>
+          <i class="bi bi-collection fs-2 mb-2" aria-hidden="true"></i>
           <h4 class="mb-0">{{ total_ads }}</h4>
           <small>Total Ads</small>
         </div>
@@ -52,7 +52,7 @@
     <div class="col-md-3">
       <div class="card bg-success text-white">
         <div class="card-body text-center">
-          <i class="bi bi-play-circle fs-2 mb-2"></i>
+          <i class="bi bi-play-circle fs-2 mb-2" aria-hidden="true"></i>
           <h4 class="mb-0">{{ active_ads }}</h4>
           <small>Active Ads</small>
         </div>
@@ -61,7 +61,7 @@
     <div class="col-md-3">
       <div class="card bg-warning text-white">
         <div class="card-body text-center">
-          <i class="bi bi-pause-circle fs-2 mb-2"></i>
+          <i class="bi bi-pause-circle fs-2 mb-2" aria-hidden="true"></i>
           <h4 class="mb-0">{{ total_ads - active_ads }}</h4>
           <small>Inactive Ads</small>
         </div>
@@ -70,7 +70,7 @@
     <div class="col-md-3">
       <div class="card bg-info text-white">
         <div class="card-body text-center">
-          <i class="bi bi-eye fs-2 mb-2"></i>
+          <i class="bi bi-eye fs-2 mb-2" aria-hidden="true"></i>
           <h4 class="mb-0">{{ (active_ads / total_ads * 100)|round|int if total_ads > 0 else 0 }}%</h4>
           <small>Active Rate</small>
         </div>
@@ -85,7 +85,7 @@
       <div class="card shadow-sm border-0 mb-4">
         <div class="card-header bg-primary text-white">
           <h5 class="mb-0">
-            <i class="bi bi-palette me-2"></i>Design Your Ad
+            <i class="bi bi-palette me-2" aria-hidden="true"></i>Design Your Ad
           </h5>
         </div>
         <div class="card-body p-4">
@@ -99,13 +99,13 @@
                   <input type="radio" class="btn-check" name="ad_type" id="custom_ad" value="custom" checked
                     onchange="toggleAdType()">
                   <label class="btn btn-outline-primary" for="custom_ad">
-                    <i class="bi bi-palette me-2"></i>Custom Design
+                    <i class="bi bi-palette me-2" aria-hidden="true"></i>Custom Design
                   </label>
 
                   <input type="radio" class="btn-check" name="ad_type" id="image_ad" value="image"
                     onchange="toggleAdType()">
                   <label class="btn btn-outline-primary" for="image_ad">
-                    <i class="bi bi-image me-2"></i>Upload Image
+                    <i class="bi bi-image me-2" aria-hidden="true"></i>Upload Image
                   </label>
                 </div>
                 <div class="form-text">Choose between creating a custom designed ad or uploading your own image</div>
@@ -115,21 +115,21 @@
             <div class="row g-3">
               <!-- Basic Ad Information (Always Required) -->
               <div class="col-md-6">
-                <label class="form-label fw-semibold">Ad Title <span class="text-danger">*</span></label>
+                <label class="form-label fw-semibold" for="adTitle">Ad Title <span class="text-danger">*</span></label>
                 <input type="text" name="title" class="form-control" placeholder="Amazing Product Launch!"
                   maxlength="50" required id="adTitle" oninput="updatePreview()">
                 <div class="form-text">Maximum 50 characters</div>
               </div>
 
               <div class="col-md-6">
-                <label class="form-label fw-semibold">Call-to-Action Text <span class="text-danger">*</span></label>
+                <label class="form-label fw-semibold" for="ctaText">Call-to-Action Text <span class="text-danger">*</span></label>
                 <input type="text" name="cta_text" class="form-control" placeholder="Try Now!" maxlength="20" required
                   id="ctaText" oninput="updatePreview()">
                 <div class="form-text">Maximum 20 characters</div>
               </div>
 
               <div class="col-12">
-                <label class="form-label fw-semibold">Description <span class="text-danger">*</span></label>
+                <label class="form-label fw-semibold" for="adDescription">Description <span class="text-danger">*</span></label>
                 <textarea name="description" class="form-control" rows="3"
                   placeholder="Discover amazing features that will boost your productivity..." maxlength="150" required
                   id="adDescription" oninput="updatePreview()"></textarea>
@@ -137,7 +137,7 @@
               </div>
 
               <div class="col-12">
-                <label class="form-label fw-semibold">Target URL <span class="text-danger">*</span></label>
+                <label class="form-label fw-semibold" for="ctaUrl">Target URL <span class="text-danger">*</span></label>
                 <input type="url" name="cta_url" class="form-control"
                   placeholder="https://your-website.com/landing-page" required id="ctaUrl">
                 <div class="form-text">Where users will be redirected when they click your ad</div>
@@ -147,10 +147,10 @@
               <div class="col-12" id="imageUploadSection" style="display: none;">
                 <hr class="my-4">
                 <h6 class="fw-bold mb-3">
-                  <i class="bi bi-cloud-upload me-2"></i>Upload Your Ad Image
+                  <i class="bi bi-cloud-upload me-2" aria-hidden="true"></i>Upload Your Ad Image
                 </h6>
                 <div class="mb-3">
-                  <label class="form-label fw-semibold">Ad Image</label>
+                  <label class="form-label fw-semibold" for="adImageFile">Ad Image</label>
                   <input type="file" name="ad_image" class="form-control" accept="image/*" id="adImageFile"
                     onchange="previewImage()">
                   <div class="form-text">
@@ -174,32 +174,34 @@
                 <div class="col-12">
                   <hr class="my-4">
                   <h6 class="fw-bold mb-3">
-                    <i class="bi bi-brush me-2"></i>Customize Appearance
+                    <i class="bi bi-brush me-2" aria-hidden="true"></i>Customize Appearance
                   </h6>
                 </div>
 
                 <div class="col-md-4">
-                  <label class="form-label fw-semibold">Background Color</label>
+                  <label class="form-label fw-semibold" for="bgColor">Background Color</label>
                   <div class="d-flex gap-2 align-items-center">
                     <input type="color" name="background_color" class="form-control form-control-color" value="#667eea"
                       id="bgColor" onchange="updatePreview()">
+                      <label for="bgColorText" class="visually-hidden">Background Color Hex Code</label>
                     <input type="text" class="form-control form-control-sm" value="#667eea" id="bgColorText"
                       onchange="syncColor('bg')" style="width: 100px;">
                   </div>
                 </div>
 
                 <div class="col-md-4">
-                  <label class="form-label fw-semibold">Text Color</label>
+                  <label class="form-label fw-semibold" for="textColor">Text Color</label>
                   <div class="d-flex gap-2 align-items-center">
                     <input type="color" name="text_color" class="form-control form-control-color" value="#ffffff"
                       id="textColor" onchange="updatePreview()">
+                      <label for="textColorText" class="visually-hidden">Text Color Hex Code</label>
                     <input type="text" class="form-control form-control-sm" value="#ffffff" id="textColorText"
                       onchange="syncColor('text')" style="width: 100px;">
                   </div>
                 </div>
 
                 <div class="col-md-4">
-                  <label class="form-label fw-semibold">Icon</label>
+                  <label class="form-label fw-semibold" for="adIcon">Icon</label>
                   <select name="icon" class="form-select" id="adIcon" onchange="updatePreview()">
                     <option value="🚀">🚀 Rocket</option>
                     <option value="⭐">⭐ Star</option>
@@ -219,13 +221,13 @@
               <div class="col-12">
                 <hr class="my-4">
                 <h6 class="fw-bold mb-3">
-                  <i class="bi bi-grid-3x3 me-2"></i>Ad Placement Settings
+                  <i class="bi bi-grid-3x3 me-2" aria-hidden="true"></i>Ad Placement Settings
                 </h6>
               </div>
 
               <div class="col-md-6">
-                <label class="form-label fw-semibold">Grid Position <span class="text-danger">*</span></label>
-                <select name="grid_position" class="form-select" required>
+                <label class="form-label fw-semibold" for="grid_position">Grid Position <span class="text-danger">*</span></label>
+                <select name="grid_position" id="grid_position" class="form-select" required>
                   <option value="1">Position 1 - Large Ad (Top)</option>
                   <option value="2">Position 2 - Small Ad (Bottom Left)</option>
                   <option value="3">Position 3 - Small Ad (Bottom Right)</option>
@@ -236,7 +238,7 @@
               <div class="col-md-6">
                 <div class="alert alert-info mb-0">
                   <small>
-                    <i class="bi bi-info-circle me-1"></i>
+                    <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
                     <strong>Grid Logic:</strong> If only 1 ad exists, only the large ad shows.
                     With 2+ ads, the grid activates. Empty positions show "Want your ads here?" placeholders.
                   </small>
@@ -245,10 +247,10 @@
 
               <div class="col-12 mt-4">
                 <button type="submit" class="btn btn-primary btn-lg">
-                  <i class="bi bi-plus-circle me-2"></i>Create Ad
+                  <i class="bi bi-plus-circle me-2" aria-hidden="true"></i>Create Ad
                 </button>
                 <button type="reset" class="btn btn-outline-secondary btn-lg ms-2" onclick="resetPreview()">
-                  <i class="bi bi-arrow-clockwise me-2"></i>Reset
+                  <i class="bi bi-arrow-clockwise me-2" aria-hidden="true"></i>Reset
                 </button>
               </div>
             </div>
@@ -263,7 +265,7 @@
         <div class="card shadow-sm border-0">
           <div class="card-header bg-success text-white">
             <h6 class="mb-0">
-              <i class="bi bi-eye me-2"></i>Live Preview
+              <i class="bi bi-eye me-2" aria-hidden="true"></i>Live Preview
             </h6>
           </div>
           <div class="card-body p-3">
@@ -279,7 +281,7 @@
             </div>
             <div class="mt-3">
               <small class="text-muted">
-                <i class="bi bi-info-circle me-1"></i>
+                <i class="bi bi-info-circle me-1" aria-hidden="true"></i>
                 This is how your ad will appear to non-premium users
               </small>
             </div>
@@ -294,7 +296,7 @@
   <div class="card shadow-sm border-0 mt-4">
     <div class="card-header bg-light">
       <h5 class="mb-0">
-        <i class="bi bi-collection me-2"></i>Your Ads ({{ user_ads|length }})
+        <i class="bi bi-collection me-2" aria-hidden="true"></i>Your Ads ({{ user_ads|length }})
       </h5>
     </div>
     <div class="card-body p-0">
@@ -333,11 +335,11 @@
               <td>
                 {% if ad.ad_type == 'image' %}
                 <span class="badge bg-info">
-                  <i class="bi bi-image me-1"></i>Image
+                  <i class="bi bi-image me-1" aria-hidden="true"></i>Image
                 </span>
                 {% else %}
                 <span class="badge bg-primary">
-                  <i class="bi bi-palette me-1"></i>Custom
+                  <i class="bi bi-palette me-1" aria-hidden="true"></i>Custom
                 </span>
                 {% endif %}
               </td>
@@ -348,7 +350,7 @@
               <td>
                 <a href="{{ ad.cta_url }}" target="_blank" rel="noopener noreferrer" class="text-decoration-none small">
                   {{ ad.cta_url[:30] }}{% if ad.cta_url|length > 30 %}...{% endif %}
-                  <i class="bi bi-box-arrow-up-right ms-1"></i>
+                  <i class="bi bi-box-arrow-up-right ms-1" aria-hidden="true"></i>
                 </a>
               </td>
               <td>
@@ -376,11 +378,11 @@
                 <div class="btn-group btn-group-sm">
                   <form method="POST" action="{{ url_for('ads.toggle_ad', ad_id=ad.id) }}" class="d-inline">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                    <button type="submit" class="btn btn-outline-primary btn-sm">
+                    <button type="submit" class="btn btn-outline-primary btn-sm" title="Toggle ad status" aria-label="Toggle ad status">
                       {% if ad.is_active %}
-                      <i class="bi bi-pause"></i>
+                      <i class="bi bi-pause" aria-hidden="true"></i>
                       {% else %}
-                      <i class="bi bi-play"></i>
+                      <i class="bi bi-play" aria-hidden="true"></i>
                       {% endif %}
                     </button>
                   </form>

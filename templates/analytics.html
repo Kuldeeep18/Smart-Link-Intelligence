@@ -1135,7 +1135,12 @@
               <tbody>
                 {% for visitor in detailed_visitors %}
                 <tr class="visitor-row" style="cursor: pointer;" data-visitor='{{ visitor | tojson }}'
-                  onclick="showVisitorModal(this)">
+                  onclick="showVisitorModal(this)" tabindex="0" role="button"
+                  onkeydown="
+                  if (event.key === ' '|| event.key === 'Enter') {
+                    event.preventDefault();
+                    showVisitorModal(this);
+                  }">
                   <td class="small">{{ loop.index }}</td>
                   <td class="small local-time">{{ visitor.timestamp }}</td>
                   <td class="small font-monospace">{{ visitor.ip_address }}</td>

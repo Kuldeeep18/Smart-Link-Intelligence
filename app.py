@@ -204,6 +204,21 @@ def create_app() -> Flask:
     return app
 
 
+DEFAULT_CONTENT_SECURITY_POLICY = "; ".join([
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com",
+    "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com https://fonts.googleapis.com",
+    "font-src 'self' data: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https:",
+    "connect-src 'self' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://unpkg.com",
+    "frame-src 'self' https://www.youtube.com",
+    "frame-ancestors 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+])
+
+
 def _add_security_headers(response):
     """Apply response hardening defaults without replacing route-specific headers."""
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
@@ -212,6 +227,11 @@ def _add_security_headers(response):
     response.headers.setdefault(
         "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
     )
+    csp = current_app.config.get(
+        "CONTENT_SECURITY_POLICY", DEFAULT_CONTENT_SECURITY_POLICY
+    )
+    if csp:
+        response.headers.setdefault("Content-Security-Policy", csp)
     if current_app.config.get("SESSION_COOKIE_SECURE"):
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
     return response
