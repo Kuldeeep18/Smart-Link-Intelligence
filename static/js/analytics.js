@@ -172,6 +172,8 @@ document.addEventListener('DOMContentLoaded', function () {
             setValue('editMaxClicks', editBtn.dataset.maxClicks);
             setValue('editSecurityProfileId', '');
             setValue('editExpiresAt', toDateTimeLocalValue(editBtn.dataset.expiresAt));
+            const expiryInput = document.getElementById('editExpiresAt');
+            expiryInput.dataset.original = expiryInput.value;
 
             // Populate modal
             document.getElementById('editLinkId').value = linkId;
@@ -317,7 +319,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     securityProfileId.value === 'none' ? '' : securityProfileId.value;
             }
 
-            if (expiresAt) {
+            if (expiresAt && expiresAt.value !== expiresAt.dataset.original) {
                 payload.expires_at = expiresAt.value;
             }
 

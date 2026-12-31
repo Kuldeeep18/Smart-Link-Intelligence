@@ -1903,7 +1903,7 @@ def update_link():
             password = password.strip()
         # Verify ownership
         link = query_db(
-            "SELECT user_id, code, primary_url, returning_url, cta_url, behavior_rule, password_hash, preview_image FROM links WHERE id = ?",
+            "SELECT user_id, code, primary_url, returning_url, cta_url, behavior_rule, password_hash, preview_image, created_at FROM links WHERE id = ?",
             [link_id],
             one=True,
         )
@@ -2040,6 +2040,11 @@ def update_link():
             expires_at, error = _parse_expires_at(data.get("expires_at"))
             if error:
                 return jsonify({"success": False, "message": error}), 400
+            validity_days = MEMBERSHIP_TIERS[user_tier]["validity_days"]
+            if validity_days:
+                max_expiry = datetime.fromisoformat(link["created_at"]) + timedelta(days=validity_days)
+                if expires_at is None or datetime.fromisoformat(expires_at) > max_expiry:
+                    return jsonify({"success": False, "message": "Free links are only available for 7 days after creation"}), 403
             update_fields.append("expires_at = ?")
             update_values.append(expires_at)
 

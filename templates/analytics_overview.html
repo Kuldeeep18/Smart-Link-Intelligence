@@ -587,7 +587,7 @@
           <div class="mb-3">
             <label for="editExpiresAt" class="form-label fw-bold small">Expiration (UTC)</label>
             <input type="datetime-local" class="form-control" id="editExpiresAt">
-            <div class="form-text">Leave blank to remove the expiration date.</div>
+            <div class="form-text">{% if edit_user_tier == 'free' %}Free links can expire at most 7 days after creation.{% else %}Leave blank to remove the expiration date.{% endif %}</div>
           </div>
         </form>
       </div>
