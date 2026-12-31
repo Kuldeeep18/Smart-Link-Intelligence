@@ -376,24 +376,36 @@ def create():
     # Get behavior rule ID (optional)
     behavior_rule_id = data.get("behavior_rule_id")
     if behavior_rule_id:
-        try:
-            behavior_rule_id = int(behavior_rule_id)
-        except ValueError:
-            flash("Invalid behavior rule ID", "danger")
-            behavior_rule_id = None
+        behavior_rule_id, error = _parse_optional_id(behavior_rule_id, "behavior rule")
+        if error:
+            flash(error, "danger")
+            return redirect(url_for("main.index"))
+        owned = query_db(
+            "SELECT id FROM behavior_rules WHERE id = ? AND user_id = ?",
+            [behavior_rule_id, g.user["id"]], one=True,
+        )
+        if not owned:
+            flash("Behavior rule not found", "danger")
+            return redirect(url_for("main.index"))
     else:
         behavior_rule_id = None
 
     # Get security profile ID (Elite Pro only)
-    security_profile_id = data.get("security_profile_id")
-    if security_profile_id and user_tier == "elite_pro":
-        try:
-            security_profile_id = int(security_profile_id)
-        except ValueError:
-            flash("Invalid security profile ID", "danger")
-            security_profile_id = None
-    else:
-        security_profile_id = None
+    security_profile_id = None
+    if user_tier=="elite_pro":
+        security_profile_id = data.get("security_profile_id")
+        if security_profile_id:
+            security_profile_id, error = _parse_optional_id(security_profile_id, "security profile")
+            if error:
+                flash(error, "danger")
+                return redirect(url_for("main.index"))
+            owned = query_db(
+                "SELECT id FROM security_profiles WHERE id = ? AND user_id = ?",
+                [security_profile_id, g.user["id"]], one=True,
+            )
+            if not owned:
+                flash("Security profile not found", "danger")
+                return redirect(url_for("main.index"))
 
     # Handle password protection
     password = data.get("password") or ""
