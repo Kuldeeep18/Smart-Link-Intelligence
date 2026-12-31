@@ -504,6 +504,10 @@ def verify_captcha(code):
     if paused_response is not None:
         return paused_response
 
+    expiry_response = _link_expiry_response(link)
+    if expiry_response is not None:
+        return expiry_response
+
     if link["state"] == "Inactive":
         return _link_unavailable_response("This link is no longer active.")
 
