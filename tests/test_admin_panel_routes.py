@@ -334,6 +334,16 @@ class UserManagementTests(AdminTestCase):
                 self.assertEqual(response.get_json()["new_tier"], "elite")
                 self.toggle()
 
+    def test_non_object_json_payload_is_rejected(self):
+        for payload in (["elite"], "elite_pro"):
+            with self.subTest(payload=payload):
+                response = self.toggle(json=payload)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    response.get_json(),
+                    {"success": False, "message": "JSON object expected"},
+                )
+
     def test_unknown_user(self):
         response = self.client.post(
             "/admin/users/999/toggle-premium"

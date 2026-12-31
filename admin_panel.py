@@ -713,7 +713,10 @@ def toggle_user_premium(user_id):
     
     if new_status == 1:
         # Get tier from request, default to elite
-        data = request.get_json(silent=True) or {}
+        raw_json = request.get_json(silent=True)
+        if raw_json is not None and not isinstance(raw_json, dict):
+            return jsonify({"success": False, "message": "JSON object expected"}), 400
+        data = raw_json or {}
         requested_tier = data.get('tier', 'elite')
         
         # Validate tier
