@@ -10,6 +10,7 @@ from unittest.mock import patch
 from urllib.parse import quote
 from contextlib import closing
 from flask import Flask, g, session
+import routes.ads as ads
 
 import admin_panel
 import database
@@ -107,6 +108,7 @@ class AdsInterstitialAndExcelExportSecurityTests(unittest.TestCase):
         app.register_blueprint(links.links_bp)
         app.register_blueprint(auth.auth_bp)
         app.register_blueprint(main.main_bp)
+        app.register_blueprint(ads.ads_bp)
         app.teardown_appcontext(database.close_db)
 
         @app.before_request
@@ -187,6 +189,74 @@ class AdsInterstitialAndExcelExportSecurityTests(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 410)
         self.assertIn(b"unavailable", resp.data)
+
+    # --- Issue #207: Ads interstitial security tests ---
+
+    def test_ads_rejects_expired_link(self):
+        with closing(sqlite3.connect(self.db_path)) as db:
+            db.execute(
+                "UPDATE links SET expires_at = ? WHERE code = ?",
+                ("2000-01-01T00:00:00", "demo1"),
+            )
+            db.commit()
+
+        with patch.object(admin_panel, "track_ad_impression") as track_mock:
+            resp = self.client.get(
+                f"/ads/demo1?target={quote('https://example.com/primary', safe='')}"
+            )
+
+        self.assertEqual(resp.status_code, 410)
+        track_mock.assert_not_called()
+
+    def test_ads_rejects_link_at_max_click_limit(self):
+        with closing(sqlite3.connect(self.db_path)) as db:
+            db.execute(
+                "UPDATE links SET max_clicks = ? WHERE code = ?",
+                (0, "demo1"),
+            )
+            db.commit()
+
+        with patch.object(admin_panel, "track_ad_impression") as track_mock:
+            resp = self.client.get(
+                f"/ads/demo1?target={quote('https://example.com/primary', safe='')}"
+            )
+
+        self.assertEqual(resp.status_code, 410)
+        track_mock.assert_not_called()
+
+    def test_ads_blocks_ddos_protected_link(self):
+        with patch.object(
+            links,
+            "_ddos_protection_response",
+            return_value=("DDoS protection active", 403),
+        ) as ddos_mock:
+            with patch.object(admin_panel, "track_ad_impression") as track_mock:
+                resp = self.client.get(
+                    f"/ads/demo1?target={quote('https://example.com/primary', safe='')}"
+                )
+
+        self.assertEqual(resp.status_code, 403)
+        ddos_mock.assert_called_once()
+        track_mock.assert_not_called()
+
+    def test_elite_pro_owner_bypasses_ads(self):
+        with patch.object(
+            links, "_ddos_protection_response", return_value=None
+        ):
+            with patch.object(
+                links, "get_effective_tier", return_value="elite_pro"
+            ):
+                with patch.object(
+                    admin_panel, "track_ad_impression"
+                ) as track_mock:
+                    resp = self.client.get(
+                        f"/ads/demo1?target={quote('https://example.com/primary', safe='')}"
+                    )
+
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.location, "https://example.com/primary")
+        track_mock.assert_not_called()
+
 
     # --- Excel HTML export escaping tests ---
 

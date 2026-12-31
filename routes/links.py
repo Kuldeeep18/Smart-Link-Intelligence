@@ -994,10 +994,31 @@ def show_ads(code):
     if paused_response is not None:
         return paused_response
 
+    # Check expiration and maximum click limit
+    expiry_response = _link_expiry_response(link)
+    if expiry_response is not None:
+        return expiry_response
+
+    # Get link owner and membership information
+    link_owner = _link_owner(link)
+
     # Prevent open redirects and reflected XSS by allowing only this link's
     # configured http(s) destinations (#18).
     if not _is_valid_http_url(target_url) or target_url not in _get_allowed_link_targets(link):
         return _link_unavailable_response("This link is unavailable.")
+
+    # Apply DDoS protection and rate limiting
+    ddos_response = _ddos_protection_response(link, code, link_owner)
+    if ddos_response is not None:
+        return ddos_response
+
+    # Check the owner's effective membership tier
+    effective_tier = get_effective_tier(link_owner)
+    tier_config = MEMBERSHIP_TIERS.get(effective_tier, MEMBERSHIP_TIERS["free"])
+
+    # Ad-free members bypass advertisements
+    if tier_config["ad_free"]:
+        return redirect(target_url)
 
     # Get active ads
     ads_data = query_db(

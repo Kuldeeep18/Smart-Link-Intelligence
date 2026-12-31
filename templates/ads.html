@@ -17,6 +17,7 @@
             <button class="redirect-btn" onclick="redirectToOriginal()">
                 <i class="bi bi-arrow-right me-2"></i>Redirect Me
             </button>
+            <div id="redirectError" class="alert alert-warning mt-3" role="alert" aria-live="polite" hidden></div>
 
             <!-- Ad Grid Layout -->
             {% if active_ads_count > 0 %}
@@ -167,7 +168,7 @@
                             <i class="bi bi-laptop fs-1 mb-3"></i>
                             <h4 class="fw-bold mb-2">Tech Solutions</h4>
                             <p class="mb-3">Latest technology products at unbeatable prices</p>
-                            <button class="btn btn-light btn-sm fw-bold">Learn More</button>
+                            <a href="{{ url_for('ads.create_ad') }}" class="btn btn-light btn-sm fw-bold">Learn More</a>
                         </div>
                         {% endif %}
                     </div>
@@ -212,7 +213,7 @@
                         {% endif %}
                         {% else %}
                         <!-- Placeholder for third ad position -->
-                        <div class="ad-content placeholder-ad" onclick="redirectToAdvertiserSite()"
+                        <div class="ad-content placeholder-ad" onclick="window.location.href='{{ url_for('ads.create_ad') }}'"
                             style="background: linear-gradient(45deg, #6c757d, #495057); color: white; cursor: pointer; transition: all 0.3s ease;">
                             <i class="bi bi-plus-circle fs-1 mb-3"></i>
                             <h4 class="fw-bold mb-2">Want Your Ads Here?</h4>
@@ -274,7 +275,7 @@
             {% endif %}
 
             <!-- Promotional Bar -->
-            <div class="promo-bar" onclick="redirectToAdvertiserSite()">
+            <div class="promo-bar" onclick="window.location.href='{{ url_for('ads.create_ad') }}'">
                 <div class="promo-content">
                     <h4 class="mb-2 fw-bold">
                         <i class="bi bi-megaphone me-2"></i>
@@ -290,21 +291,34 @@
     <script>
         const originalUrl = {{ original_url | tojson }};
 
-        // Validate URL before proceeding
-        if (!originalUrl || originalUrl === '') {
-            alert('Invalid redirect URL');
-            window.history.back();
+        function showRedirectError(message) {
+            const errorElement = document.getElementById('redirectError');
+            errorElement.textContent = message;
+            errorElement.hidden = false;
         }
 
         function redirectToOriginal() {
-            if (originalUrl) {
-                // Add a nice transition effect
+            if (!originalUrl || typeof originalUrl !== 'string') {
+                showRedirectError('The redirect destination is unavailable. Please try again later.');
+                return;
+            }
+
+            try {
+                const parsedUrl = new URL(originalUrl, window.location.href);
+
+                if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+                    showRedirectError('The redirect destination is invalid.');
+                    return;
+                }
+
                 document.body.style.transition = 'opacity 0.5s ease';
                 document.body.style.opacity = '0';
 
                 setTimeout(() => {
-                    window.location.href = originalUrl;
+                    window.location.href = parsedUrl.href;
                 }, 500);
+            } catch (_err) {
+                showRedirectError('The redirect destination is invalid. Please try again later.');
             }
         }
 
@@ -318,11 +332,6 @@
             } catch (_err) {
                 // Ignore malformed CTA URLs
             }
-        }
-
-        function redirectToAdvertiserSite() {
-            // Redirect to your main website for advertising inquiries
-            window.open('https://smartlinkintelligence.pythonanywhere.com/', '_blank', 'noopener,noreferrer');
         }
 
         // Add some interactive effects
