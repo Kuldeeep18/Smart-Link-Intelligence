@@ -2959,19 +2959,24 @@ def export_csv(code_id):
 
 
 def _resolve_api_analytics_actor():
-    """Authenticate an API analytics export via session cookie, admin session, or Bearer API key."""
+    """Authenticate an API analytics export via session cookie, admin session, or Bearer API key.
+
+    Returns ``(actor_user_id, is_admin, error_response, rate_limit_headers)``.
+    Bearer requests share the per-key ``api_limiter`` quota with ``/api/v1/*``
+    so export calls cannot bypass an exhausted API key allowance.
+    """
     is_admin = bool(session.get(ADMIN_SESSION_KEY))
     user = g.get("user")
     if user:
-        return user["id"], is_admin, None
+        return user["id"], is_admin, None, {}
     if is_admin:
-        return None, True, None
+        return None, True, None, {}
 
     auth_header = request.headers.get("Authorization", "")
     if auth_header.startswith("Bearer "):
         raw_token = auth_header[7:].strip()
         if not raw_token:
-            return None, False, (jsonify({"error": "Authentication required"}), 401)
+            return None, False, (jsonify({"error": "Authentication required"}), 401), {}
         candidate_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
         key_row = query_db(
             "SELECT id, user_id, key_hash, revoked_at FROM api_keys WHERE key_hash = ?",
@@ -2979,16 +2984,36 @@ def _resolve_api_analytics_actor():
             one=True,
         )
         if not key_row or not hmac.compare_digest(key_row["key_hash"], candidate_hash):
-            return None, False, (jsonify({"error": "Invalid API key"}), 401)
+            return None, False, (jsonify({"error": "Invalid API key"}), 401), {}
         if key_row["revoked_at"] is not None:
-            return None, False, (jsonify({"error": "API key has been revoked"}), 401)
+            return None, False, (jsonify({"error": "API key has been revoked"}), 401), {}
+
+        rate_limit_headers = {}
+        limiter = current_app.extensions.get("api_limiter")
+        if limiter is not None:
+            allowed, limit, remaining, retry_after = limiter.check_and_record(key_row["id"])
+            rate_limit_headers = {
+                "X-RateLimit-Limit": str(limit),
+                "X-RateLimit-Remaining": str(remaining),
+            }
+            if not allowed:
+                unit = "second" if retry_after == 1 else "seconds"
+                response = jsonify({
+                    "error": f"Rate limit exceeded. Please try again in {retry_after} {unit}.",
+                    "retry_after": retry_after,
+                })
+                response.headers["Retry-After"] = str(retry_after)
+                for header_name, header_value in rate_limit_headers.items():
+                    response.headers[header_name] = header_value
+                return None, False, (response, 429), rate_limit_headers
+
         execute_db(
             "UPDATE api_keys SET last_used_at = ? WHERE id = ?",
             [utcnow().isoformat(), key_row["id"]],
         )
-        return key_row["user_id"], False, None
+        return key_row["user_id"], False, None, rate_limit_headers
 
-    return None, False, (jsonify({"error": "Authentication required"}), 401)
+    return None, False, (jsonify({"error": "Authentication required"}), 401), {}
 
 
 def _find_link_by_code_or_id(code_or_id):
@@ -3022,21 +3047,26 @@ def _format_csv_cell(value):
 @links_bp.route("/api/links/<code_or_id>/export-csv", methods=["GET"])
 def api_export_link_analytics_csv(code_or_id):
     """Export per-click analytics for a single link as an RFC 4180 CSV file."""
-    actor_user_id, is_admin, auth_error = _resolve_api_analytics_actor()
+    actor_user_id, is_admin, auth_error, rate_limit_headers = _resolve_api_analytics_actor()
     if auth_error is not None:
         return auth_error
 
+    def with_rate_limit_headers(response, status):
+        for header_name, header_value in rate_limit_headers.items():
+            response.headers[header_name] = header_value
+        return response, status
+
     link = _find_link_by_code_or_id(code_or_id)
     if not link:
-        return jsonify({"error": "Link not found"}), 404
+        return with_rate_limit_headers(jsonify({"error": "Link not found"}), 404)
 
     if not is_admin and link["user_id"] != actor_user_id:
-        return jsonify({"error": "Forbidden"}), 403
+        return with_rate_limit_headers(jsonify({"error": "Forbidden"}), 403)
 
     try:
         retention_clause, retention_params = _analytics_visit_filter(link["user_id"])
     except BadRequest as exc:
-        return jsonify({"error": exc.description}), 400
+        return with_rate_limit_headers(jsonify({"error": exc.description}), 400)
     visits = query_db(
         """
         SELECT ts, referrer, user_agent, browser, os, country
@@ -3086,6 +3116,7 @@ def api_export_link_analytics_csv(code_or_id):
             "Content-Type": "text/csv; charset=utf-8",
             "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
+            **rate_limit_headers,
         },
     )
 
