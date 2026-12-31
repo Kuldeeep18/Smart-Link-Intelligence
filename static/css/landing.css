@@ -1253,7 +1253,7 @@ body {
     background: var(--bg-secondary);
     border-radius: 20px;
     overflow: hidden;
-    max-width: 90vw;
+    width: min(1040px, calc(100vw - 32px));
     max-height: 90vh;
     position: relative;
     z-index: 1001;
@@ -1288,10 +1288,55 @@ body {
     color: var(--white);
 }
 
-.modal-content iframe {
+.demo-content {
+    max-height: calc(90vh - 88px);
+    overflow-y: auto;
+    padding: 24px;
+}
+
+.demo-intro {
+    color: var(--gray-300);
+    line-height: 1.6;
+    margin: 0 0 20px;
+}
+
+.demo-showcase {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+}
+
+.demo-preview {
+    overflow: hidden;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-radius: 14px;
+}
+
+.demo-preview img {
+    display: block;
     width: 100%;
-    height: 450px;
-    border: none;
+    max-height: 260px;
+    object-fit: contain;
+    background: rgba(0, 0, 0, 0.2);
+}
+
+.demo-preview div {
+    padding: 16px;
+}
+
+.demo-preview h4 {
+    color: var(--white);
+    font-size: 1rem;
+    font-weight: 700;
+    margin: 0 0 6px;
+}
+
+.demo-preview p {
+    color: var(--gray-300);
+    font-size: 0.9rem;
+    line-height: 1.5;
+    margin: 0;
 }
 
 /* Binary Background */
@@ -1451,8 +1496,12 @@ body {
 }
 
 @media (max-width: 480px) {
-    .modal-content iframe {
-        height: 250px;
+    .demo-showcase {
+        grid-template-columns: 1fr;
+    }
+
+    .demo-content {
+        padding: 16px;
     }
     
     .pricing-cards {

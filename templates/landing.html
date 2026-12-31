@@ -172,13 +172,13 @@
                             <span>Start Free Trial</span>
                             <i class="bi bi-rocket-takeoff"></i>
                         </a>
-                        <a href="https://drive.google.com/file/d/1AQ2B5aoydZpaF3jhhCt4zcn_SMGgAhZH/view" target="_blank" rel="noopener noreferrer"
-                            class="btn btn-play" style="text-decoration: none;">
-                            <div class="play-icon">
-                                <i class="bi bi-play-fill"></i>
-                            </div>
+                        <button type="button" class="btn btn-play" onclick="openDemoModal()"
+                            aria-haspopup="dialog" aria-controls="demoModal">
+                            <span class="play-icon">
+                                <i class="bi bi-play-fill" aria-hidden="true"></i>
+                            </span>
                             <span>Watch Demo</span>
-                        </a>
+                        </button>
                     </div>
 
                     <div class="hero-stats" data-aos="fade-up" data-aos-delay="400">
@@ -632,19 +632,57 @@
     </footer>
 
     <!-- Demo Modal -->
-    <div class="demo-modal" id="demoModal">
-        <div class="modal-backdrop" onclick="closeDemoModal()"></div>
+    <div class="demo-modal" id="demoModal" role="dialog" aria-modal="true"
+        aria-labelledby="demoModalTitle" aria-hidden="true" tabindex="-1">
+        <div class="modal-backdrop" aria-hidden="true" onclick="closeDemoModal()"></div>
         <div class="modal-container">
             <div class="modal-header">
-                <h3>Smart Link Intelligence Demo</h3>
-                <button class="modal-close" type="button" onclick="closeDemoModal()" aria-label="Close">
+                <h3 id="demoModalTitle">Smart Link Intelligence Product Walkthrough</h3>
+                <button class="modal-close" type="button" onclick="closeDemoModal()"
+                    aria-label="Close product walkthrough">
                     <i class="bi bi-x" aria-hidden="true"></i>
                 </button>
             </div>
-            <div class="modal-content">
-                <iframe width="800" height="450" src="https://www.youtube.com/embed/dQw4w9WgXcQ"
-                    title="Smart Link Intelligence Demo" frameborder="0" allowfullscreen>
-                </iframe>
+            <div class="demo-content">
+                <p class="demo-intro">
+                    Explore how Smart Link Intelligence helps you create behavior-aware links,
+                    understand visitors, and protect your destinations. These product previews
+                    are available locally, with no video or third-party embed required.
+                </p>
+                <div class="demo-showcase">
+                    <article class="demo-preview">
+                        <img src="{{ url_for('static', filename='screenshots/screenshot_dashboard.png') }}"
+                            alt="Smart Link Intelligence dashboard showing managed links and activity">
+                        <div>
+                            <h4>Manage smart links</h4>
+                            <p>Create short links and review their status from one dashboard.</p>
+                        </div>
+                    </article>
+                    <article class="demo-preview">
+                        <img src="{{ url_for('static', filename='screenshots/screenshot_redirect_modes.png') }}"
+                            alt="Link setup preview showing different behavior-aware redirect destinations">
+                        <div>
+                            <h4>Route by behavior</h4>
+                            <p>Send visitors to the destination that matches their engagement.</p>
+                        </div>
+                    </article>
+                    <article class="demo-preview">
+                        <img src="{{ url_for('static', filename='screenshots/screenshot_analytics_overview.png') }}"
+                            alt="Analytics overview with link performance charts">
+                        <div>
+                            <h4>Understand performance</h4>
+                            <p>Explore visitor activity and link engagement in analytics.</p>
+                        </div>
+                    </article>
+                    <article class="demo-preview">
+                        <img src="{{ url_for('static', filename='screenshots/screenshot_ddos_dashboard.png') }}"
+                            alt="DDoS protection dashboard showing link security and traffic status">
+                        <div>
+                            <h4>Protect destinations</h4>
+                            <p>Monitor traffic and configure protection for your links.</p>
+                        </div>
+                    </article>
+                </div>
             </div>
         </div>
     </div>

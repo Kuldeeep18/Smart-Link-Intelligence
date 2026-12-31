@@ -95,6 +95,34 @@ class AccessibilityTests(unittest.TestCase):
         html = self.client.get("/login").get_data(as_text=True)
         self.assertRegex(html, r"</head>\s*<body\b")
 
+    def test_landing_demo_modal_has_accessible_local_showcase(self):
+        response = self.client.get("/")
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+
+        self.assertIn('id="demoModal"', html)
+        self.assertIn('role="dialog"', html)
+        self.assertIn('aria-modal="true"', html)
+        self.assertIn('aria-labelledby="demoModalTitle"', html)
+        self.assertIn('id="demoModalTitle"', html)
+        self.assertIn('aria-hidden="true"', html)
+        self.assertIn('aria-controls="demoModal"', html)
+        self.assertNotIn("dQw4w9WgXcQ", html)
+        self.assertNotIn("<iframe", html)
+        self.assertIn("screenshots/screenshot_dashboard.png", html)
+        self.assertIn("screenshots/screenshot_redirect_modes.png", html)
+
+        landing_script = os.path.join(
+            os.path.dirname(os.path.dirname(__file__)),
+            "static",
+            "js",
+            "landing.js",
+        )
+        with open(landing_script, encoding="utf-8") as script_file:
+            script = script_file.read()
+        self.assertIn("event.key === 'Escape'", script)
+        self.assertIn("demoModalOpener.focus()", script)
+
     def test_quick_create_fields_and_labels(self):
         with self.client.session_transaction() as sess:
             sess["uid"] = self.user_id

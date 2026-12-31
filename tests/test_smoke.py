@@ -4,7 +4,12 @@ import database
 
 
 def test_home_page_loads(client):
-    assert client.get("/").status_code == 200
+    response = client.get("/")
+    assert response.status_code == 200
+    html = response.get_data(as_text=True)
+    assert "dQw4w9WgXcQ" not in html
+    assert "screenshot_dashboard.png" in html
+    assert "screenshot_analytics_overview.png" in html
 
 
 def test_dashboard_requires_login(client):

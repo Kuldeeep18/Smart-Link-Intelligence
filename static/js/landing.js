@@ -330,29 +330,72 @@ function initTypingAnimation() {
 }
 
 // Demo modal functionality
+let demoModalOpener = null;
+
 function openDemoModal() {
     const modal = document.getElementById('demoModal');
-    if (modal) {
-        modal.classList.add('show');
-        document.body.style.overflow = 'hidden';
+    if (!modal) return;
+
+    const closeButton = modal.querySelector('.modal-close');
+    if (!closeButton) return;
+
+    if (!modal.classList.contains('show')) {
+        demoModalOpener = document.activeElement;
     }
+    modal.setAttribute('aria-hidden', 'false');
+    modal.classList.add('show');
+    document.body.style.overflow = 'hidden';
+    closeButton.focus();
 }
 
 function closeDemoModal() {
     const modal = document.getElementById('demoModal');
-    if (modal) {
-        modal.classList.remove('show');
-        document.body.style.overflow = '';
-        
-        // Stop video
-        const iframe = modal.querySelector('iframe');
-        if (iframe) {
-            const src = iframe.src;
-            iframe.src = '';
-            iframe.src = src;
-        }
+    if (!modal || !modal.classList.contains('show')) return;
+
+    modal.classList.remove('show');
+    modal.setAttribute('aria-hidden', 'true');
+    document.body.style.overflow = '';
+
+    if (demoModalOpener && typeof demoModalOpener.focus === 'function') {
+        demoModalOpener.focus();
     }
+    demoModalOpener = null;
 }
+
+document.addEventListener('keydown', function(event) {
+    const modal = document.getElementById('demoModal');
+    if (!modal || !modal.classList.contains('show')) return;
+
+    if (event.key === 'Escape') {
+        event.preventDefault();
+        closeDemoModal();
+        return;
+    }
+
+    if (event.key !== 'Tab') return;
+
+    const focusableElements = modal.querySelectorAll(
+        'a[href], button:not([disabled]), input:not([disabled]), ' +
+        'select:not([disabled]), textarea:not([disabled]), ' +
+        '[tabindex]:not([tabindex="-1"])'
+    );
+    const firstElement = focusableElements[0];
+    const lastElement = focusableElements[focusableElements.length - 1];
+
+    if (!firstElement) {
+        event.preventDefault();
+        modal.focus();
+    } else if (!modal.contains(document.activeElement)) {
+        event.preventDefault();
+        firstElement.focus();
+    } else if (event.shiftKey && document.activeElement === firstElement) {
+        event.preventDefault();
+        lastElement.focus();
+    } else if (!event.shiftKey && document.activeElement === lastElement) {
+        event.preventDefault();
+        firstElement.focus();
+    }
+});
 
 // Contact form handling
 function handleContactForm(event) {
