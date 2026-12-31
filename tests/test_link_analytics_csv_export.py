@@ -30,6 +30,7 @@ import admin_panel
 import app as app_module
 import config
 import database
+from rate_limiter import ApiKeyRateLimiter
 from routes import links as links_module
 
 
@@ -410,6 +411,62 @@ class LinkClickAnalyticsCsvExportTests(unittest.TestCase):
             headers={"Authorization": "Bearer sli_bob_token_777777"},
         )
         self.assertEqual(other.status_code, 403)
+
+    def test_bearer_export_shares_api_v1_quota_and_sends_rate_limit_headers(self):
+        link_id = self._add_link(self.alice, "quota-link")
+        self._add_visit(link_id, country="India")
+        self._create_api_key(self.alice, "sli_quota_token_123456")
+        fake_now = [1000.0]
+        self.flask_app.extensions["api_limiter"] = ApiKeyRateLimiter(
+            max_requests=2,
+            window_seconds=60,
+            clock=lambda: fake_now[0],
+        )
+        headers = {"Authorization": "Bearer sli_quota_token_123456"}
+
+        first = self.client.get("/api/v1/links", headers=headers)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.headers.get("X-RateLimit-Limit"), "2")
+        self.assertEqual(first.headers.get("X-RateLimit-Remaining"), "1")
+
+        exported = self.client.get("/api/links/quota-link/export-csv", headers=headers)
+        self.assertEqual(exported.status_code, 200)
+        self.assertEqual(exported.headers.get("X-RateLimit-Limit"), "2")
+        self.assertEqual(exported.headers.get("X-RateLimit-Remaining"), "0")
+        _, rows = self._parse_csv(exported)
+        self.assertEqual(rows[1][5], "India")
+
+        blocked = self.client.get("/api/links/quota-link/export-csv", headers=headers)
+        self.assertEqual(blocked.status_code, 429)
+        self.assertEqual(blocked.headers.get("X-RateLimit-Limit"), "2")
+        self.assertEqual(blocked.headers.get("X-RateLimit-Remaining"), "0")
+        self.assertEqual(blocked.headers.get("Retry-After"), "60")
+        self.assertEqual(blocked.get_json()["retry_after"], 60)
+        self.assertNotIn(b"India", blocked.data)
+
+        blocked_api = self.client.get("/api/v1/links", headers=headers)
+        self.assertEqual(blocked_api.status_code, 429)
+
+        fake_now[0] += 60.1
+        restored = self.client.get("/api/links/quota-link/export-csv", headers=headers)
+        self.assertEqual(restored.status_code, 200)
+        self.assertEqual(restored.headers.get("X-RateLimit-Remaining"), "1")
+
+    def test_session_export_has_no_api_rate_limit_headers(self):
+        link_id = self._add_link(self.alice, "session-link")
+        self._add_visit(link_id, country="India")
+        self.flask_app.extensions["api_limiter"] = ApiKeyRateLimiter(
+            max_requests=1,
+            window_seconds=60,
+            clock=lambda: 1000.0,
+        )
+        self._login(self.alice)
+
+        for _ in range(2):
+            resp = self.client.get("/api/links/session-link/export-csv")
+            self.assertEqual(resp.status_code, 200)
+            self.assertIsNone(resp.headers.get("X-RateLimit-Limit"))
+            self.assertIsNone(resp.headers.get("X-RateLimit-Remaining"))
 
     # -- RFC 4180 escaping & CSV formula injection protection ---------------
 
