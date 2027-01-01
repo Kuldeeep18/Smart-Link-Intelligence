@@ -22,7 +22,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.exceptions import BadRequest
 from werkzeug.utils import secure_filename
 from decorators import login_required, login_or_admin_required
-from database import query_db, execute_db, get_user_preferences, visit_retention_clause
+from database import get_db, query_db, execute_db, get_user_preferences, visit_retention_clause
 from config import ADMIN_SESSION_KEY, DATABASE, MEMBERSHIP_TIERS, RETURNING_WINDOW_HOURS, MULTI_CLICK_THRESHOLD, UPLOAD_FOLDER, ALLOWED_EXTENSIONS
 ALLOWED_BEHAVIOR_RULES = frozenset({"standard", "progression", "password_protected"})
 from utils import (
@@ -664,6 +664,43 @@ def _link_unavailable_response(reason):
     return render_template("link_expired.html", reason=reason), 410
 
 
+CLICK_LIMIT_MESSAGE = "This link has reached its click limit and has expired."
+
+INSERT_VISIT_SQL = """
+    INSERT INTO visits
+        (link_id, session_id, ip_hash, user_agent, ts, behavior, is_suspicious, target_url, region, device, country, city, latitude, longitude, timezone, browser, os, isp, hostname, org, referrer, ip_address)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+"""
+
+
+def _insert_visit_within_cap(link, values):
+    """Record a visit, unless the link's max_clicks cap is already reached.
+
+    BEGIN IMMEDIATE takes SQLite's write lock before counting, so concurrent
+    requests cannot both see a free slot. Other writers wait up to
+    busy_timeout. Returns False, writing nothing, when the cap is reached (#268).
+    """
+    if link["max_clicks"] is None:
+        execute_db(INSERT_VISIT_SQL, values)
+        return True
+
+    db = get_db()
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        click_count = db.execute(
+            "SELECT COUNT(*) FROM visits WHERE link_id = ?", [link["id"]]
+        ).fetchone()[0]
+        if click_count >= link["max_clicks"]:
+            db.rollback()
+            return False
+        db.execute(INSERT_VISIT_SQL, values)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    return True
+
+
 def _link_expiry_response(link):
     """Return a 410 response if the link has expired or hit its click cap, else None.
 
@@ -687,7 +724,7 @@ def _link_expiry_response(link):
             [link["id"]], one=True,
         )["count"]
         if click_count >= max_clicks:
-            return _link_unavailable_response("This link has reached its click limit and has expired.")
+            return _link_unavailable_response(CLICK_LIMIT_MESSAGE)
 
     return None
 
@@ -983,37 +1020,32 @@ def redirect_link(code):
         # state evaluation rewrite a manual pause.
         new_state = link["state"]
     else:
-        execute_db(
-            """
-            INSERT INTO visits
-                (link_id, session_id, ip_hash, user_agent, ts, behavior, is_suspicious, target_url, region, device, country, city, latitude, longitude, timezone, browser, os, isp, hostname, org, referrer, ip_address)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            [
-                link["id"],
-                sess_id,
-                ip_hash,
-                user_agent,
-                now.isoformat(),
-                behavior,
-                1 if suspicious else 0,
-                target_url,
-                region,
-                device,
-                location_info['country'],
-                location_info['city'],
-                location_info['latitude'],
-                location_info['longitude'],
-                location_info['timezone'],
-                browser,
-                os_name,
-                isp_info['isp'],
-                isp_info['hostname'],
-                isp_info['org'],
-                referrer,
-                ip_address,
-            ],
-        )
+        inserted = _insert_visit_within_cap(link, [
+            link["id"],
+            sess_id,
+            ip_hash,
+            user_agent,
+            now.isoformat(),
+            behavior,
+            1 if suspicious else 0,
+            target_url,
+            region,
+            device,
+            location_info['country'],
+            location_info['city'],
+            location_info['latitude'],
+            location_info['longitude'],
+            location_info['timezone'],
+            browser,
+            os_name,
+            isp_info['isp'],
+            isp_info['hostname'],
+            isp_info['org'],
+            referrer,
+            ip_address,
+        ])
+        if not inserted:
+            return _link_unavailable_response(CLICK_LIMIT_MESSAGE)
 
         new_state = _evaluate_and_persist_state(link, now, ddos_rules)
 
@@ -1278,37 +1310,32 @@ def password_protected(code):
                     new_state = link["state"]
                 elif not is_bot:
                     # Log the visit
-                    execute_db(
-                        """
-                        INSERT INTO visits
-                            (link_id, session_id, ip_hash, user_agent, ts, behavior, is_suspicious, target_url, region, device, country, city, latitude, longitude, timezone, browser, os, isp, hostname, org, referrer, ip_address)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
-                        [
-                            link["id"],
-                            sess_id,
-                            ip_hash,
-                            user_agent,
-                            now.isoformat(),
-                            behavior,
-                            1 if suspicious else 0,
-                            target_url,
-                            region,
-                            device,
-                            location_info['country'],
-                            location_info['city'],
-                            location_info['latitude'],
-                            location_info['longitude'],
-                            location_info['timezone'],
-                            browser,
-                            os_name,
-                            isp_info['isp'],
-                            isp_info['hostname'],
-                            isp_info['org'],
-                            referrer,
-                            ip_address,
-                        ],
-                    )
+                    inserted = _insert_visit_within_cap(link, [
+                        link["id"],
+                        sess_id,
+                        ip_hash,
+                        user_agent,
+                        now.isoformat(),
+                        behavior,
+                        1 if suspicious else 0,
+                        target_url,
+                        region,
+                        device,
+                        location_info['country'],
+                        location_info['city'],
+                        location_info['latitude'],
+                        location_info['longitude'],
+                        location_info['timezone'],
+                        browser,
+                        os_name,
+                        isp_info['isp'],
+                        isp_info['hostname'],
+                        isp_info['org'],
+                        referrer,
+                        ip_address,
+                    ])
+                    if not inserted:
+                        return _link_unavailable_response(CLICK_LIMIT_MESSAGE)
                     new_state = _evaluate_and_persist_state(link, now, ddos_rules)
                 else:
                     new_state = link["state"]
