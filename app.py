@@ -124,7 +124,7 @@ def create_app() -> Flask:
     # Initialize shared DDoS Protection and rate limiter instances
     app.extensions["ddos"] = DDoSProtection(DATABASE)
     app.extensions["auth_limiter"] = AuthRateLimiter(db_path=DATABASE)
-    app.extensions["api_limiter"] = ApiKeyRateLimiter()
+    app.extensions["api_limiter"] = ApiKeyRateLimiter(db_path=DATABASE)
     
     # Register blueprints
     app.register_blueprint(admin_bp)

@@ -15,6 +15,7 @@ import config
 import database
 from ddos_protection import DDoSProtection
 from rate_limiter import (
+    ApiKeyRateLimiter,
     AuthRateLimiter,
     MemoryRateLimitStore,
     RedisRateLimitStore,
@@ -127,6 +128,18 @@ class FakeRedisClient:
         return [k for k in list(self.zsets.keys()) if k.startswith(prefix)]
 
 
+class ThreadSafeFakeRedisClient(FakeRedisClient):
+    """Serialize FakeRedis eval calls like Redis's atomic command execution."""
+
+    def __init__(self):
+        super().__init__()
+        self._eval_lock = threading.Lock()
+
+    def eval(self, script, numkeys, *keys_and_args):
+        with self._eval_lock:
+            return super().eval(script, numkeys, *keys_and_args)
+
+
 class TestSQLiteRateLimitStore(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -181,6 +194,64 @@ class TestSQLiteRateLimitStore(unittest.TestCase):
         # Advancing clock past expiry restores IP quota on both workers
         clock.advance(61)
         self.assertEqual(worker_b.check_and_record("login", "198.51.100.1", "alice"), (True, 0))
+
+    def test_two_api_limiters_share_sqlite_window_and_reset_only_api_entries(self):
+        clock = FakeClock()
+        shared_store = SQLiteRateLimitStore(self.db_path)
+        api_a = ApiKeyRateLimiter(
+            max_requests=2, window_seconds=60, clock=clock, store=shared_store
+        )
+        api_b = ApiKeyRateLimiter(
+            max_requests=2, window_seconds=60, clock=clock,
+            store=SQLiteRateLimitStore(self.db_path),
+        )
+        auth = AuthRateLimiter(
+            limits={"login": (2, 60)}, clock=clock, db_path=self.db_path
+        )
+        shared_store.check_and_record(
+            [("ddos:198.51.100.8", 2, 60.0)],
+            ["ddos:198.51.100.8"],
+            clock(),
+        )
+
+        self.assertEqual(api_a.check_and_record(42), (True, 2, 1, 0))
+        self.assertEqual(api_b.check_and_record(42), (True, 2, 0, 0))
+        self.assertEqual(api_a.check_and_record(42), (False, 2, 0, 60))
+        self.assertEqual(auth.check_and_record("login", "198.51.100.8", "alice"), (True, 0))
+
+        api_b.reset()
+
+        self.assertEqual(api_a.check_and_record(42), (True, 2, 1, 0))
+        self.assertTrue(auth.has_account_bucket("login", "alice"))
+        self.assertEqual(shared_store.count("ddos:198.51.100.8", clock() - 60), 1)
+
+    def test_concurrent_api_limiters_share_sqlite_quota(self):
+        clock = FakeClock()
+        limiters = [
+            ApiKeyRateLimiter(
+                max_requests=5, window_seconds=60, clock=clock,
+                backend="sqlite", db_path=self.db_path,
+            )
+            for _ in range(4)
+        ]
+        results: list[bool] = []
+        results_lock = threading.Lock()
+        barrier = threading.Barrier(20)
+
+        def hit(idx):
+            barrier.wait()
+            allowed, _, _, _ = limiters[idx % len(limiters)].check_and_record("shared")
+            with results_lock:
+                results.append(allowed)
+
+        threads = [threading.Thread(target=hit, args=(i,)) for i in range(20)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(results.count(True), 5)
+        self.assertEqual(results.count(False), 15)
 
     def test_two_ddos_instances_share_sqlite_window_and_violation_classification(self):
         clock = FakeClock()
@@ -334,6 +405,84 @@ class TestRateLimitStoreFactoryAndRedis(unittest.TestCase):
         self.assertEqual(
             [k for k in fake_redis.zsets if k.startswith("test:rl:")], []
         )
+
+    def test_two_api_limiters_share_fake_redis_window_and_reset_only_api_entries(self):
+        fake_redis = FakeRedisClient()
+        clock = FakeClock()
+        api_a = ApiKeyRateLimiter(
+            max_requests=2, window_seconds=60, clock=clock,
+            store=RedisRateLimitStore(client=fake_redis, key_prefix="test:rl:"),
+        )
+        api_b = ApiKeyRateLimiter(
+            max_requests=2, window_seconds=60, clock=clock,
+            store=RedisRateLimitStore(client=fake_redis, key_prefix="test:rl:"),
+        )
+        auth = AuthRateLimiter(
+            limits={"login": (2, 60)},
+            clock=clock,
+            store=RedisRateLimitStore(client=fake_redis, key_prefix="test:rl:"),
+        )
+        ddos_store = RedisRateLimitStore(client=fake_redis, key_prefix="test:rl:")
+        ddos_store.check_and_record(
+            [("ddos:198.51.100.9", 2, 60.0)],
+            ["ddos:198.51.100.9"],
+            clock(),
+        )
+
+        self.assertEqual(api_a.check_and_record(9), (True, 2, 1, 0))
+        self.assertEqual(api_b.check_and_record(9), (True, 2, 0, 0))
+        self.assertEqual(api_a.check_and_record(9), (False, 2, 0, 60))
+        self.assertEqual(auth.check_and_record("login", "198.51.100.9", "alice"), (True, 0))
+
+        api_a.reset()
+
+        self.assertEqual(api_b.check_and_record(9), (True, 2, 1, 0))
+        self.assertTrue(auth.has_account_bucket("login", "alice"))
+        self.assertEqual(ddos_store.count("ddos:198.51.100.9", clock() - 60), 1)
+
+    def test_api_limiter_uses_memory_for_in_memory_sqlite_fallback(self):
+        clock = FakeClock()
+        limiter = ApiKeyRateLimiter(
+            max_requests=1, window_seconds=60, clock=clock,
+            backend="sqlite", db_path=":memory:",
+        )
+
+        self.assertIsInstance(limiter.store, MemoryRateLimitStore)
+        self.assertEqual(limiter.check_and_record("memory"), (True, 1, 0, 0))
+        self.assertEqual(limiter.check_and_record("memory"), (False, 1, 0, 60))
+        clock.advance(61)
+        self.assertEqual(limiter.check_and_record("memory"), (True, 1, 0, 0))
+
+    def test_concurrent_api_limiters_share_fake_redis_quota(self):
+        fake_redis = ThreadSafeFakeRedisClient()
+        clock = FakeClock()
+        limiters = [
+            ApiKeyRateLimiter(
+                max_requests=5,
+                window_seconds=60,
+                clock=clock,
+                store=RedisRateLimitStore(client=fake_redis, key_prefix="test:rl:"),
+            )
+            for _ in range(4)
+        ]
+        results: list[bool] = []
+        results_lock = threading.Lock()
+        barrier = threading.Barrier(20)
+
+        def hit(idx):
+            barrier.wait()
+            allowed, _, _, _ = limiters[idx % len(limiters)].check_and_record("shared")
+            with results_lock:
+                results.append(allowed)
+
+        threads = [threading.Thread(target=hit, args=(i,)) for i in range(20)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(results.count(True), 5)
+        self.assertEqual(results.count(False), 15)
 
     def test_env_var_selects_backend(self):
         with patch.dict(os.environ, {"RATE_LIMIT_BACKEND": "memory"}):

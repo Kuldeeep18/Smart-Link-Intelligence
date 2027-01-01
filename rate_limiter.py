@@ -128,6 +128,10 @@ class RateLimitStore(ABC):
     def clear(self) -> None:
         """Delete all stored rate-limit entries."""
 
+    @abstractmethod
+    def clear_namespace(self, prefix: str) -> None:
+        """Delete stored entries whose keys start with ``prefix``."""
+
 
 class MemoryRateLimitStore(RateLimitStore):
     """Thread-safe, bounded LRU in-memory sliding-window store."""
@@ -286,6 +290,11 @@ class MemoryRateLimitStore(RateLimitStore):
         with self._lock:
             self._buckets.clear()
             self._last_cleanup = None
+
+    def clear_namespace(self, prefix: str) -> None:
+        with self._lock:
+            for key in [key for key in self._buckets if key.startswith(prefix)]:
+                self._buckets.pop(key, None)
 
 
 class SQLiteRateLimitStore(RateLimitStore):
@@ -553,6 +562,17 @@ class SQLiteRateLimitStore(RateLimitStore):
 
             self._run_write_txn(_op)
 
+    def clear_namespace(self, prefix: str) -> None:
+        with self._lock:
+            def _op(conn):
+                conn.execute(
+                    "DELETE FROM rate_limit_entries "
+                    "WHERE substr(bucket_key, 1, ?) = ?",
+                    (len(prefix), prefix),
+                )
+
+            self._run_write_txn(_op)
+
 
 _REDIS_CHECK_AND_RECORD_LUA = """
 local now = tonumber(ARGV[1])
@@ -754,6 +774,17 @@ class RedisRateLimitStore(RateLimitStore):
         batch: list = []
         for k in self._client.scan_iter(match=pattern):
             batch.append(k)
+            if len(batch) >= 200:
+                self._client.delete(*batch)
+                batch.clear()
+        if batch:
+            self._client.delete(*batch)
+
+    def clear_namespace(self, prefix: str) -> None:
+        pattern = f"{self._key_prefix}{prefix}*"
+        batch: list = []
+        for key in self._client.scan_iter(match=pattern):
+            batch.append(key)
             if len(batch) >= 200:
                 self._client.delete(*batch)
                 batch.clear()
@@ -1087,12 +1118,7 @@ def clear_auth_account(action: str, *identifiers: str | None) -> None:
 
 
 class ApiKeyRateLimiter:
-    """Thread-safe, bounded sliding-window rate limiter keyed by API key ID.
-
-    Like ``AuthRateLimiter``, buckets live in per-process memory protected by a
-    ``threading.Lock``. Multi-worker deployments need a shared store (e.g. Redis)
-    for globally enforced quotas.
-    """
+    """Sliding-window rate limiter keyed by API key ID."""
 
     def __init__(
         self,
@@ -1100,6 +1126,12 @@ class ApiKeyRateLimiter:
         window_seconds: int | None = None,
         max_keys: int | None = None,
         clock=None,
+        *,
+        backend: str | None = None,
+        db_path: str | None = None,
+        redis_url: str | None = None,
+        store: RateLimitStore | None = None,
+        cleanup_interval_seconds: float = 60.0,
     ):
         default_max, default_window = DEFAULT_API_RATE_LIMIT
         self._default_max = max_requests if max_requests is not None else default_max
@@ -1109,9 +1141,35 @@ class ApiKeyRateLimiter:
         )
         resolved_max_keys = max_keys if max_keys is not None else env_max_keys
         self._max_keys = max(10, resolved_max_keys)
-        self._clock = clock or time.monotonic
-        self._lock = threading.Lock()
-        self._buckets: OrderedDict[int | str, deque[float]] = OrderedDict()
+
+        if store is not None:
+            self._store = store
+        else:
+            self._store = create_rate_limit_store(
+                backend=backend,
+                db_path=db_path,
+                redis_url=redis_url,
+                max_keys=self._max_keys,
+                cleanup_interval_seconds=cleanup_interval_seconds,
+                window_resolver=self._window_for_storage_key,
+            )
+
+        if clock is not None:
+            self._clock = clock
+        elif isinstance(self._store, MemoryRateLimitStore):
+            self._clock = time.monotonic
+        else:
+            self._clock = time.time
+
+        self._buckets: OrderedDict = (
+            self._store._buckets
+            if isinstance(self._store, MemoryRateLimitStore)
+            else OrderedDict()
+        )
+
+    @property
+    def store(self) -> RateLimitStore:
+        return self._store
 
     def _is_bypassed(self) -> bool:
         if _env_bool("API_RATE_LIMIT_BYPASS", False):
@@ -1139,21 +1197,8 @@ class ApiKeyRateLimiter:
         window_sec = _parse_positive_int(os.environ.get("API_RATE_LIMIT_WINDOW"), window_sec)
         return max_req, window_sec
 
-    def _enforce_memory_bound(self, now: float, window_sec: int) -> None:
-        if len(self._buckets) <= self._max_keys:
-            return
-        cutoff = now - window_sec
-        max_probe = min(len(self._buckets), 64)
-        expired_keys: list[int | str] = []
-        for idx, (key, dq) in enumerate(self._buckets.items()):
-            if idx >= max_probe:
-                break
-            if not dq or dq[-1] <= cutoff:
-                expired_keys.append(key)
-        for key in expired_keys:
-            self._buckets.pop(key, None)
-        while len(self._buckets) > self._max_keys:
-            self._buckets.popitem(last=False)
+    def _window_for_storage_key(self, storage_key: str) -> float:
+        return float(self._get_rule()[1])
 
     def check_and_record(self, key_id: int | str) -> tuple[bool, int, int, int]:
         """Check and record one request for ``key_id``.
@@ -1166,31 +1211,22 @@ class ApiKeyRateLimiter:
             return True, max_requests, max_requests, 0
 
         now = float(self._clock())
-        cutoff = now - window_seconds
+        storage_key = f"api:{key_id}"
+        allowed, retry_after, _ = self._store.check_and_record(
+            [(storage_key, max_requests, float(window_seconds))],
+            [storage_key],
+            now,
+            retention_window=float(window_seconds),
+        )
+        if not allowed:
+            return False, max_requests, 0, retry_after
 
-        with self._lock:
-            dq = self._buckets.get(key_id)
-            if dq is not None:
-                while dq and dq[0] <= cutoff:
-                    dq.popleft()
-                if not dq:
-                    self._buckets.pop(key_id, None)
-                    dq = None
-
-            if dq is not None and len(dq) >= max_requests:
-                retry_after = max(1, int(math.ceil(dq[0] + window_seconds - now)))
-                return False, max_requests, 0, retry_after
-
-            if dq is None:
-                dq = deque()
-                self._buckets[key_id] = dq
-            dq.append(now)
-            self._buckets.move_to_end(key_id)
-            remaining = max(0, max_requests - len(dq))
-            self._enforce_memory_bound(now, window_seconds)
-            return True, max_requests, remaining, 0
+        remaining = max(
+            0,
+            max_requests - self._store.count(storage_key, now - window_seconds),
+        )
+        return True, max_requests, remaining, 0
 
     def reset(self) -> None:
         """Clear all tracked API key rate-limit buckets."""
-        with self._lock:
-            self._buckets.clear()
+        self._store.clear_namespace("api:")
