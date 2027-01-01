@@ -191,15 +191,29 @@ document.addEventListener('DOMContentLoaded', function () {
             }
 
             // Show modal
-            const editModal = new bootstrap.Modal(
-                document.getElementById('editLinkModal')
-            );
+           const modalElement = document.getElementById('editLinkModal');
+
+            const editModal = new bootstrap.Modal(modalElement);
+
+// Reset password whenever the modal opens
+            setValue('editPassword', '');
 
             editModal.show();
         }
     });
 
+// Reset password when modal closes
+const editLinkModalElement = document.getElementById('editLinkModal');
 
+if (editLinkModalElement) {
+    editLinkModalElement.addEventListener('hidden.bs.modal', function () {
+        const passwordInput = document.getElementById('editPassword');
+
+        if (passwordInput) {
+            passwordInput.value = '';
+        }
+    });
+}
     // Handle Behavior Rule Change
     const ruleSelect = document.getElementById('editBehaviorRule');
 
