@@ -101,6 +101,24 @@
                                 {% elif activity.activity_type == 'delete_link' %}
                                     {% set badge_color = 'dark' %}
                                     {% set icon = 'trash' %}
+                                {% elif activity.activity_type == 'update_link' %}
+                                    {% set badge_color = 'info' %}
+                                    {% set icon = 'edit' %}
+                                {% elif activity.activity_type == 'create_api_key' %}
+                                    {% set badge_color = 'success' %}
+                                    {% set icon = 'key' %}
+                                {% elif activity.activity_type == 'revoke_api_key' %}
+                                    {% set badge_color = 'danger' %}
+                                    {% set icon = 'ban' %}
+                                {% elif activity.activity_type == 'bulk_pause_links' %}
+                                    {% set badge_color = 'warning' %}
+                                    {% set icon = 'pause' %}
+                                {% elif activity.activity_type == 'bulk_resume_links' %}
+                                    {% set badge_color = 'success' %}
+                                    {% set icon = 'play' %}
+                                {% elif activity.activity_type == 'bulk_delete_links' %}
+                                    {% set badge_color = 'dark' %}
+                                    {% set icon = 'trash-alt' %}
                                 {% else %}
                                     {% set badge_color = 'secondary' %}
                                     {% set icon = 'circle' %}
@@ -289,10 +307,16 @@ function getActivityBadgeColor(activityType) {
     const colors = {
         'login': 'primary',
         'create_link': 'success',
+        'update_link': 'info',
         'view_analytics': 'info',
         'create_ad': 'warning',
         'upgrade': 'danger',
-        'delete_link': 'dark'
+        'delete_link': 'dark',
+        'create_api_key': 'success',
+        'revoke_api_key': 'danger',
+        'bulk_pause_links': 'warning',
+        'bulk_resume_links': 'success',
+        'bulk_delete_links': 'dark'
     };
     return colors[activityType] || 'secondary';
 }
@@ -301,10 +325,16 @@ function getActivityIcon(activityType) {
     const icons = {
         'login': 'sign-in-alt',
         'create_link': 'plus',
+        'update_link': 'edit',
         'view_analytics': 'chart-line',
         'create_ad': 'ad',
         'upgrade': 'crown',
-        'delete_link': 'trash'
+        'delete_link': 'trash',
+        'create_api_key': 'key',
+        'revoke_api_key': 'ban',
+        'bulk_pause_links': 'pause',
+        'bulk_resume_links': 'play',
+        'bulk_delete_links': 'trash-alt'
     };
     return icons[activityType] || 'circle';
 }
