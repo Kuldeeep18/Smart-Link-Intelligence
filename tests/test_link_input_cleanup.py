@@ -16,7 +16,7 @@ if not hasattr(hashlib, "scrypt"):
     )
 
 import sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import admin_panel
 import app as app_module
@@ -457,7 +457,7 @@ class LinkInputCleanupTests(unittest.TestCase):
         conn.execute(
             "INSERT INTO users (username, email, password_hash, membership_tier, premium_expires_at) VALUES (?, ?, ?, ?, ?)",
             ("eliteuser", "elite@example.com", "hash", "elite_pro",
-             (datetime.utcnow() + timedelta(days=365)).isoformat()),
+             (datetime.now(timezone.utc) + timedelta(days=365)).isoformat()),
         )
         user_a_id = conn.execute("SELECT id FROM users WHERE username = 'eliteuser'").fetchone()[0]
 
@@ -465,7 +465,7 @@ class LinkInputCleanupTests(unittest.TestCase):
         conn.execute(
             "INSERT INTO users (username, email, password_hash, membership_tier, premium_expires_at) VALUES (?, ?, ?, ?, ?)",
             ("otheruser", "other@example.com", "hash", "elite_pro",
-             (datetime.utcnow() + timedelta(days=365)).isoformat()),
+             (datetime.now(timezone.utc) + timedelta(days=365)).isoformat()),
         )
         user_b_id = conn.execute("SELECT id FROM users WHERE username = 'otheruser'").fetchone()[0]
 
@@ -558,7 +558,7 @@ class LinkInputCleanupTests(unittest.TestCase):
         conn.execute(
             "INSERT INTO users (username, email, password_hash, membership_tier, premium_expires_at) VALUES (?, ?, ?, ?, ?)",
             ("eliteuser2", "elite2@example.com", "hash", "elite_pro",
-             (datetime.utcnow() + timedelta(days=365)).isoformat()),
+             (datetime.now(timezone.utc) + timedelta(days=365)).isoformat()),
         )
         user_a_id = conn.execute("SELECT id FROM users WHERE username = 'eliteuser2'").fetchone()[0]
         conn.commit()
