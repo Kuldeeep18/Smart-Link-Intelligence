@@ -400,28 +400,68 @@ def update_preferences():
 @user_bp.route("/settings/delete-account", methods=["POST"])
 @login_required
 def delete_account():
-    """Delete user account"""
+    """Delete user account and all related records atomically."""
     confirm_username = request.form.get("confirm_username", "").strip()
     confirm_password = request.form.get("confirm_password", "").strip()
-    
+
     if confirm_username != g.user["username"]:
         flash("Username confirmation does not match", "danger")
         return redirect(url_for("user.settings"))
-    
+
     if not check_password_hash(g.user["password_hash"], confirm_password):
         flash("Password confirmation is incorrect", "danger")
         return redirect(url_for("user.settings"))
-    
-    # Delete user data
-    execute_db("DELETE FROM visits WHERE link_id IN (SELECT id FROM links WHERE user_id = ?)", [g.user["id"]])
-    execute_db("DELETE FROM links WHERE user_id = ?", [g.user["id"]])
-    execute_db("DELETE FROM personalized_ads WHERE user_id = ?", [g.user["id"]])
-    execute_db("DELETE FROM user_preferences WHERE user_id = ?", [g.user["id"]])
-    execute_db("DELETE FROM api_keys WHERE user_id = ?", [g.user["id"]])
-    execute_db("DELETE FROM users WHERE id = ?", [g.user["id"]])
-    
-    from flask import session
-    from config import USER_SESSION_KEY
+
+    db = get_db()
+    user_id = g.user["id"]
+
+    try:
+        # Avoid nested transaction errors if a transaction is already active.
+        if not db.in_transaction:
+            db.execute("BEGIN")
+
+        # Delete child rows before parent rows to satisfy foreign keys.
+        db.execute(
+            """
+            DELETE FROM ad_impressions
+            WHERE user_id = ?
+               OR link_id IN (SELECT id FROM links WHERE user_id = ?)
+               OR ad_id IN (SELECT id FROM personalized_ads WHERE user_id = ?)
+            """,
+            [user_id, user_id, user_id],
+        )
+        db.execute(
+            """
+            DELETE FROM ad_display_assignments
+            WHERE target_user_id = ?
+               OR ad_id IN (SELECT id FROM personalized_ads WHERE user_id = ?)
+            """,
+            [user_id, user_id],
+        )
+        db.execute(
+            "DELETE FROM visits WHERE link_id IN (SELECT id FROM links WHERE user_id = ?)",
+            [user_id],
+        )
+        db.execute(
+            "DELETE FROM ddos_events WHERE link_id IN (SELECT id FROM links WHERE user_id = ?)",
+            [user_id],
+        )
+        db.execute("DELETE FROM links WHERE user_id = ?", [user_id])
+        db.execute("DELETE FROM personalized_ads WHERE user_id = ?", [user_id])
+        db.execute("DELETE FROM behavior_rules WHERE user_id = ?", [user_id])
+        db.execute("DELETE FROM security_profiles WHERE user_id = ?", [user_id])
+        db.execute("DELETE FROM user_preferences WHERE user_id = ?", [user_id])
+        db.execute("DELETE FROM api_keys WHERE user_id = ?", [user_id])
+        db.execute("DELETE FROM user_activity WHERE user_id = ?", [user_id])
+        db.execute("DELETE FROM notification_dismissals WHERE user_id = ?", [user_id])
+        db.execute("DELETE FROM users WHERE id = ?", [user_id])
+
+        db.commit()
+    except Exception:
+        if db.in_transaction:
+            db.rollback()
+        raise
+
     session.clear()
     flash("Your account has been deleted successfully", "info")
     return redirect(url_for("auth.login"))
