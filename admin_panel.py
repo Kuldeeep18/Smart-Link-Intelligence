@@ -44,10 +44,16 @@ def get_activity_badge_color(activity_type):
     colors = {
         'login': 'primary',
         'create_link': 'success',
+        'update_link': 'info',
         'view_analytics': 'info',
         'create_ad': 'warning',
         'upgrade': 'danger',
-        'delete_link': 'dark'
+        'delete_link': 'dark',
+        'create_api_key': 'success',
+        'revoke_api_key': 'danger',
+        'bulk_pause_links': 'warning',
+        'bulk_resume_links': 'success',
+        'bulk_delete_links': 'dark',
     }
     return colors.get(activity_type, 'secondary')
 
@@ -56,10 +62,16 @@ def get_activity_icon(activity_type):
     icons = {
         'login': 'sign-in-alt',
         'create_link': 'plus',
+        'update_link': 'edit',
         'view_analytics': 'chart-line',
         'create_ad': 'ad',
         'upgrade': 'crown',
-        'delete_link': 'trash'
+        'delete_link': 'trash',
+        'create_api_key': 'key',
+        'revoke_api_key': 'ban',
+        'bulk_pause_links': 'pause',
+        'bulk_resume_links': 'play',
+        'bulk_delete_links': 'trash-alt',
     }
     return icons.get(activity_type, 'circle')
 
