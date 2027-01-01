@@ -66,17 +66,27 @@ def sanitize_csv_cell(value):
 HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}\Z")
 
 
-def is_valid_http_url(url) -> bool:
-    """Return True if url is a well-formed http:// or https:// URL with a network location."""
-    if not isinstance(url, str) or not url or url.strip() != url:
-        return False
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in url):
-        return False
+def normalize_destination_url(url) -> str | None:
+    """Trim a valid HTTP(S) URL, or reject ambiguous and malformed input."""
+    if not isinstance(url, str) or any(ord(ch) < 32 or 127 <= ord(ch) <= 159 for ch in url):
+        return None
+    url = url.strip()
+    if not url or len(url) > 2048 or "\\" in url or any(ch.isspace() for ch in url):
+        return None
     try:
         parsed = urlparse(url)
+        host = parsed.hostname
+        parsed.port  # Validate the optional port.
     except ValueError:
-        return False
-    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+        return None
+    if parsed.scheme.lower() not in ("http", "https") or not host or not host.strip("."):
+        return None
+    return url
+
+
+def is_valid_http_url(url) -> bool:
+    """Check a stored URL without silently changing its value."""
+    return isinstance(url, str) and normalize_destination_url(url) == url
 
 
 _TRUTHY_ENV_VALUES = {"1", "true", "yes", "on"}

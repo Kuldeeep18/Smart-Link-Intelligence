@@ -11,7 +11,7 @@ import sys
 from flask import Flask, abort, current_app, g, jsonify, render_template, request, session
 from config import ADMIN_SESSION_KEY, DATABASE, FLASK_CONFIG, USER_SESSION_KEY, validate_secret_key
 from database import ensure_db, close_db, prune_expired_visits, query_db
-from utils import problem_response
+from utils import problem_response, is_valid_http_url
 from ddos_protection import DDoSProtection
 from rate_limiter import ApiKeyRateLimiter, AuthRateLimiter
 
@@ -51,6 +51,7 @@ def create_app() -> Flask:
     
     # Set up request handlers
     app.jinja_env.globals["csrf_token"] = get_csrf_token
+    app.jinja_env.globals["is_valid_http_url"] = is_valid_http_url
     app.before_request(_before_request)
     app.before_request(_verify_csrf)
     app.after_request(_add_security_headers)

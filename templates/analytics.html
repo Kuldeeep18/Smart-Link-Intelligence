@@ -406,11 +406,13 @@
                   <i class="bi bi-clipboard text-muted"></i> Copy Smart Link
                 </a>
               </li>
+              {% if is_valid_http_url(link.primary_url) %}
               <li>
                 <a class="dropdown-item py-2 d-flex align-items-center gap-2" href="{{ link.primary_url }}" target="_blank" rel="noopener noreferrer">
                   <i class="bi bi-box-arrow-up-right text-muted"></i> Visit Target URL
                 </a>
               </li>
+              {% endif %}
               <li>
                 <a class="dropdown-item py-2 d-flex align-items-center gap-2" href="#" data-bs-toggle="modal" data-bs-target="#showQrModal">
                   <i class="bi bi-qr-code text-muted"></i> View QR Code
@@ -557,12 +559,16 @@
             <div class="overflow-hidden">
               <span class="meta-label">Original URL</span>
               <div class="d-flex align-items-center gap-1">
+                {% if is_valid_http_url(link.primary_url) %}
                 <a href="{{ link.primary_url }}" target="_blank" rel="noopener noreferrer" class="meta-link d-block text-truncate" title="{{ link.primary_url }}">
                   {{ link.primary_url }}
                 </a>
                 <button type="button" class="btn btn-link btn-sm text-muted p-0 lh-1 flex-shrink-0" onclick="copyOriginalUrl(event)" title="Copy original URL" aria-label="Copy original URL">
                   <i class="bi bi-copy" id="originalUrlCopyIcon"></i>
                 </button>
+                {% else %}
+                <span class="text-muted">Invalid target URL</span>
+                {% endif %}
               </div>
             </div>
           </div>

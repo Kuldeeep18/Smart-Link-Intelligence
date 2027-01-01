@@ -34,7 +34,7 @@ from utils import (
     trust_score, attention_decay, country_to_continent, normalize_isp,
     sanitize_csv_cell, escape_like_pattern, get_effective_tier,
     is_valid_http_url as _is_valid_http_url,
-    validate_destination_url, get_request_app_hosts, check_link_health_by_id,
+    normalize_destination_url, validate_destination_url, get_request_app_hosts, check_link_health_by_id,
 )
 
 links_bp = Blueprint('links', __name__)
@@ -287,6 +287,22 @@ def create():
     data = {k: (request.form.get(k) or "").strip() for k in request.form.keys()}
     print(f"Form data: {data}")  # Debug
 
+    # Validate the original values before stripping whitespace or applying tier restrictions.
+    for field, label in (
+        ("primary_url", "Primary URL"),
+        ("returning_url", "Returning URL"),
+        ("cta_url", "CTA URL"),
+        ("preview_image_url", "Preview image URL"),
+    ):
+        raw = request.form.get(field, "")
+        if not raw.strip(" "):
+            continue
+        normalized = normalize_destination_url(raw)
+        if normalized is None:
+            flash(f"{label} must be a valid http:// or https:// URL", "danger")
+            return redirect(url_for("main.index"))
+        data[field] = normalized
+
     preview_title, error = _clean_preview_text(
         data.get("preview_title"), PREVIEW_TITLE_MAX_LENGTH, "Preview title"
     )
@@ -431,11 +447,7 @@ def create():
 
     # Fallback to preview_image_url if no file was uploaded
     if not preview_image and data.get("preview_image_url"):
-        cleaned_preview, preview_error = _clean_preview_image(data.get("preview_image_url"))
-        if preview_error:
-            flash(preview_error, "danger")
-            return redirect(url_for("main.index"))
-        preview_image = cleaned_preview
+        preview_image = data["preview_image_url"]
 
     now = utcnow()
     try:
@@ -823,7 +835,7 @@ def _render_og_preview(link, target_url):
     """Render the Open Graph preview page for crawlers and explicit ?preview=1 mode."""
     preview_img = link["preview_image"] if "preview_image" in link.keys() else None
     if preview_img:
-        if preview_img.startswith("http://") or preview_img.startswith("https://"):
+        if _is_valid_http_url(preview_img):
             og_image = preview_img
         else:
             og_image = url_for("ads.uploaded_file", filename=preview_img, _external=True)
@@ -974,6 +986,8 @@ def redirect_link(code):
     )
     suspicious = detect_suspicious(visits, now, ip_hash, ddos_rules)
     target_url = decide_target(link, behavior, per_session_count)
+    if not _is_valid_http_url(target_url):
+        return _link_unavailable_response("This link has an invalid destination URL.")
 
     # DEBUG: Print to console to verify (will show in server logs)
     print(f"DEBUG: Real User? UA='{user_agent}' -> LOGGING visit.")
@@ -1262,6 +1276,8 @@ def password_protected(code):
                 )
                 suspicious = detect_suspicious(visits, now, ip_hash, ddos_rules)
                 target_url = decide_target(link, behavior, per_session_count)
+                if not _is_valid_http_url(target_url):
+                    return _link_unavailable_response("This link has an invalid destination URL.")
                 
 
                 
@@ -1741,27 +1757,22 @@ def _clean_preview_text(value, limit, label):
     return cleaned or None, None
 
 
-def _clean_preview_image(value):
+def _clean_preview_image(value, *, allow_upload=True):
     """Validate a preview image reference: an http(s) URL or a stored upload name."""
     if value is None:
         return None, None
     if not isinstance(value, str):
         return None, "Preview image must be text"
-    cleaned = value.strip()
-    if not cleaned:
+    if not value.strip(" "):
         return None, None
-    if len(cleaned) > 2048:
-        return None, "Preview image URL is too long"
-    lowered = cleaned.lower()
-    if "://" in cleaned or lowered.startswith(("http:", "https:", "javascript:", "data:")):
-        parsed = urlparse(cleaned)
-        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
-            return None, "Preview image URL must be an http:// or https:// URL"
+    normalized = normalize_destination_url(value)
+    if normalized is not None:
+        return normalized, None
+    # Stored upload filenames are accepted only in the preview_image field.
+    cleaned = value.strip(" ")
+    if allow_upload and len(cleaned) <= 2048 and cleaned == secure_filename(cleaned):
         return cleaned, None
-    # Stored upload filename (set when the link was created with an upload)
-    if cleaned != secure_filename(cleaned):
-        return None, "Preview image URL must be an http:// or https:// URL"
-    return cleaned, None
+    return None, "Preview image URL must be a valid http:// or https:// URL"
 
 
 def _cleanup_unused_preview_image(preview_image):
@@ -1883,12 +1894,20 @@ def update_link():
         ):
             return jsonify({"success": False, "message": "URL fields must be strings"}), 400
 
-        primary_url = raw_primary_url.strip()
-        returning_url = raw_returning_url.strip()
-        cta_url = raw_cta_url.strip()
-
-        if not primary_url:
+        if not raw_primary_url.strip(" "):
             return jsonify({"success": False, "message": "Link ID and Primary URL are required"}), 400
+
+        for raw, label in (
+            (raw_primary_url, "Primary URL"),
+            (raw_returning_url, "Returning URL"),
+            (raw_cta_url, "CTA URL"),
+        ):
+            if raw.strip(" ") and normalize_destination_url(raw) is None:
+                return jsonify({"success": False, "message": f"{label} must be a valid http:// or https:// URL"}), 400
+
+        primary_url = normalize_destination_url(raw_primary_url)
+        returning_url = normalize_destination_url(raw_returning_url) or ""
+        cta_url = normalize_destination_url(raw_cta_url) or ""
 
         max_clicks_present = "max_clicks" in data
         max_clicks, max_clicks_error = parse_max_clicks(data.get("max_clicks"))
@@ -1912,10 +1931,10 @@ def update_link():
 
         # Preserve existing optional URLs when fields are omitted.
         if "returning_url" not in data:
-            returning_url = (link["returning_url"] or "").strip()
+            returning_url = (link["returning_url"] or "")
 
         if "cta_url" not in data:
-            cta_url = (link["cta_url"] or "").strip()
+            cta_url = (link["cta_url"] or "")
 
         # Fall back to primary URL when optional URLs are blank.
         returning_url = returning_url or primary_url
@@ -1996,7 +2015,7 @@ def update_link():
         preview_image_changed = False
         if "preview_image" in data or "preview_image_url" in data:
             raw_image = data.get("preview_image") if "preview_image" in data else data.get("preview_image_url")
-            cleaned, error = _clean_preview_image(raw_image)
+            cleaned, error = _clean_preview_image(raw_image, allow_upload="preview_image" in data)
             if error:
                 return jsonify({"success": False, "message": error}), 400
             update_fields.append("preview_image = ?")
