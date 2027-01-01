@@ -15,6 +15,9 @@ if not hasattr(hashlib, "scrypt"):
         "sha256", password, salt, 1000, dklen
     )
 
+import sys
+from datetime import datetime, timedelta
+
 import admin_panel
 import app as app_module
 import config
@@ -388,3 +391,214 @@ class LinkInputCleanupTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertFalse(os.path.exists(path))
+
+    def test_create_cross_user_behavior_rule_id(self):
+        """behavior_rule_id belonging to another user must be rejected."""
+        conn = self._conn()
+
+        # Create User B (behavior rule owner with free tier)
+        conn.execute(
+            "INSERT INTO users (username, email, password_hash, membership_tier, premium_expires_at) VALUES (?, ?, ?, ?, ?)",
+            ("bob", "bob@example.com", "hash", "free", None),
+        )
+        user_b_id = conn.execute("SELECT id FROM users WHERE username = 'bob'").fetchone()[0]
+
+        # Create a behavior rule owned by User B
+        conn.execute(
+            "INSERT INTO behavior_rules (user_id, rule_name, is_default) VALUES (?, ?, 0)",
+            (user_b_id, "progression"),
+        )
+        # Capture the actual behavior rule primary key
+        behavior_rule_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.commit()
+        conn.close()
+
+        # Log in as User A (alice)
+        with self.client.session_transaction() as sess:
+            sess["uid"] = self.user_id
+            sess["username"] = "alice"
+
+        # Submit create with User B's actual behavior rule ID
+        response = self.client.post(
+            "/create",
+            data={
+                "primary_url": "https://example.com",
+                "behavior_rule": "standard",
+                "code": "cross-user-rule",
+                "behavior_rule_id": str(behavior_rule_id),
+            },
+            follow_redirects=False,
+        )
+
+        # Verify redirect
+        self.assertEqual(response.status_code, 302)
+
+        # Verify danger flash message
+        with self.client.session_transaction() as sess:
+            flashes = [msg for _, msg in sess.get("_flashes", [])]
+        self.assertTrue(
+            any("Behavior rule not found" in msg for msg in flashes),
+            f"Expected 'Behavior rule not found' in flashes: {flashes}",
+        )
+
+        # Verify no link was created
+        conn = self._conn()
+        count = conn.execute(
+            "SELECT COUNT(*) FROM links WHERE code = ?", ("cross-user-rule",)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(count, 0)
+
+    def test_create_cross_user_security_profile_id(self):
+        """security_profile_id belonging to another elite_pro user must be rejected."""
+        conn = self._conn()
+
+        # Create User A as elite_pro (the creator)
+        conn.execute(
+            "INSERT INTO users (username, email, password_hash, membership_tier, premium_expires_at) VALUES (?, ?, ?, ?, ?)",
+            ("eliteuser", "elite@example.com", "hash", "elite_pro",
+             (datetime.utcnow() + timedelta(days=365)).isoformat()),
+        )
+        user_a_id = conn.execute("SELECT id FROM users WHERE username = 'eliteuser'").fetchone()[0]
+
+        # Create User B as elite_pro (the security profile owner)
+        conn.execute(
+            "INSERT INTO users (username, email, password_hash, membership_tier, premium_expires_at) VALUES (?, ?, ?, ?, ?)",
+            ("otheruser", "other@example.com", "hash", "elite_pro",
+             (datetime.utcnow() + timedelta(days=365)).isoformat()),
+        )
+        user_b_id = conn.execute("SELECT id FROM users WHERE username = 'otheruser'").fetchone()[0]
+
+        # Create a security profile owned by User B
+        conn.execute(
+            "INSERT INTO security_profiles (user_id, profile_name, ddos_threshold) VALUES (?, ?, 50)",
+            (user_b_id, "pro-thresholds"),
+        )
+        # Capture the actual security profile primary key
+        security_profile_id = conn.execute("SELECT last_insert_rowid()").fetchone()[0]
+        conn.commit()
+        conn.close()
+
+        # Log in as User A (elite_pro)
+        with self.client.session_transaction() as sess:
+            sess["uid"] = user_a_id
+            sess["username"] = "eliteuser"
+
+        # Submit create with User B's actual security profile ID
+        response = self.client.post(
+            "/create",
+            data={
+                "primary_url": "https://example.com",
+                "behavior_rule": "standard",
+                "code": "cross-user-sp",
+                "security_profile_id": str(security_profile_id),
+            },
+            follow_redirects=False,
+        )
+
+        # Verify redirect
+        self.assertEqual(response.status_code, 302)
+
+        # Verify danger flash message
+        with self.client.session_transaction() as sess:
+            flashes = [msg for _, msg in sess.get("_flashes", [])]
+        self.assertTrue(
+            any("Security profile not found" in msg for msg in flashes),
+            f"Expected 'Security profile not found' in flashes: {flashes}",
+        )
+
+        # Verify no link was created
+        conn = self._conn()
+        count = conn.execute(
+            "SELECT COUNT(*) FROM links WHERE code = ?", ("cross-user-sp",)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(count, 0)
+
+    def test_create_oversized_behavior_rule_id(self):
+        """Oversized behavior_rule_id must be rejected."""
+        # Submit with integer beyond int64 max: 9223372036854775808 = 2^63
+        oversized_id = "9223372036854775808"
+
+        response = self.client.post(
+            "/create",
+            data={
+                "primary_url": "https://example.com",
+                "behavior_rule": "standard",
+                "code": "oversized-rule",
+                "behavior_rule_id": oversized_id,
+            },
+            follow_redirects=False,
+        )
+
+        # Verify redirect
+        self.assertEqual(response.status_code, 302)
+
+        # Verify danger flash message (from _parse_optional_id overflow check)
+        # _parse_optional_id returns f"Invalid {field_label}" where field_label="behavior rule"
+        with self.client.session_transaction() as sess:
+            flashes = [msg for _, msg in sess.get("_flashes", [])]
+        self.assertTrue(
+            any("Invalid behavior rule" in msg for msg in flashes),
+            f"Expected overflow error in flashes: {flashes}",
+        )
+
+        # Verify no link was created
+        conn = self._conn()
+        count = conn.execute(
+            "SELECT COUNT(*) FROM links WHERE code = ?", ("oversized-rule",)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(count, 0)
+
+    def test_create_oversized_security_profile_id(self):
+        """Oversized security_profile_id must be rejected."""
+        # Need User A to be elite_pro so the code path executes
+        conn = self._conn()
+        conn.execute(
+            "INSERT INTO users (username, email, password_hash, membership_tier, premium_expires_at) VALUES (?, ?, ?, ?, ?)",
+            ("eliteuser2", "elite2@example.com", "hash", "elite_pro",
+             (datetime.utcnow() + timedelta(days=365)).isoformat()),
+        )
+        user_a_id = conn.execute("SELECT id FROM users WHERE username = 'eliteuser2'").fetchone()[0]
+        conn.commit()
+        conn.close()
+
+        # Log in as User A (elite_pro)
+        with self.client.session_transaction() as sess:
+            sess["uid"] = user_a_id
+            sess["username"] = "eliteuser2"
+
+        # Submit with oversized security_profile_id
+        oversized_id = "9223372036854775808"
+
+        response = self.client.post(
+            "/create",
+            data={
+                "primary_url": "https://example.com",
+                "behavior_rule": "standard",
+                "code": "oversized-sp",
+                "security_profile_id": oversized_id,
+            },
+            follow_redirects=False,
+        )
+
+        # Verify redirect
+        self.assertEqual(response.status_code, 302)
+
+        # Verify danger flash message
+        # _parse_optional_id returns f"Invalid {field_label}" where field_label="security profile"
+        with self.client.session_transaction() as sess:
+            flashes = [msg for _, msg in sess.get("_flashes", [])]
+        self.assertTrue(
+            any("Invalid security profile" in msg for msg in flashes),
+            f"Expected overflow error in flashes: {flashes}",
+        )
+
+        # Verify no link was created
+        conn = self._conn()
+        count = conn.execute(
+            "SELECT COUNT(*) FROM links WHERE code = ?", ("oversized-sp",)
+        ).fetchone()[0]
+        conn.close()
+        self.assertEqual(count, 0)
