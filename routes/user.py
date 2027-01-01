@@ -82,6 +82,13 @@ def create_api_key():
         "VALUES (?, ?, ?, ?, ?)",
         [g.user["id"], name, key_prefix, key_hash, now_iso],
     )
+    from admin_panel import track_user_activity
+
+    track_user_activity(
+        g.user["id"],
+        "create_api_key",
+        f"Created API key: {name} ({key_prefix})",
+    )
     session["new_api_key"] = {"name": name, "token": raw_token}
     flash("API key created. Copy it now — it will not be shown again.", "success")
     return redirect(url_for("user.settings"))
@@ -92,7 +99,7 @@ def create_api_key():
 def revoke_api_key(key_id):
     """Revoke an owned API key."""
     row = query_db(
-        "SELECT id, user_id, revoked_at FROM api_keys WHERE id = ?",
+        "SELECT id, user_id, name, key_prefix, revoked_at FROM api_keys WHERE id = ?",
         [key_id],
         one=True,
     )
@@ -105,6 +112,13 @@ def revoke_api_key(key_id):
         execute_db(
             "UPDATE api_keys SET revoked_at = ? WHERE id = ? AND user_id = ?",
             [now_iso, key_id, g.user["id"]],
+        )
+        from admin_panel import track_user_activity
+
+        track_user_activity(
+            g.user["id"],
+            "revoke_api_key",
+            f"Revoked API key: {row['name']} ({row['key_prefix']})",
         )
         flash("API key revoked", "info")
     return redirect(url_for("user.settings"))
