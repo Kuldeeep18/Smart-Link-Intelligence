@@ -268,6 +268,13 @@ def api_key_required(fn):
     return wrapper
 
 
+def _track_api_activity(user_id, activity_type, details):
+    """Record a user_activity audit entry for an API v1 mutation."""
+    from admin_panel import track_user_activity
+
+    track_user_activity(user_id, activity_type, details)
+
+
 def _get_owned_link(code):
     row = query_db(
         f"SELECT {_LINK_FIELDS}, user_id, manually_paused, auto_disabled FROM links WHERE code = ?",
@@ -537,6 +544,11 @@ def create_link():
         [code],
         one=True,
     )
+    _track_api_activity(
+        user_id,
+        "create_link",
+        f"Created link via API v1: {code} -> {primary_url} (key #{g.api_key_id})",
+    )
     return jsonify({"link": _serialize_link(created)}), 201
 
 
@@ -637,6 +649,11 @@ def bulk_links():
         for preview_image in preview_images:
             _cleanup_unused_preview_image(preview_image)
 
+        _track_api_activity(
+            user_id,
+            "bulk_delete_links",
+            f"Bulk deleted {len(owned_ids)} link(s) via API v1 (key #{g.api_key_id})",
+        )
         payload = {
             "action": "delete",
             "deleted_count": len(owned_ids),
@@ -688,6 +705,15 @@ def bulk_links():
             updated_count=0,
             updated_ids=[],
             skipped_auto_disabled_ids=skipped_auto_disabled_ids,
+        )
+
+    if updated_ids:
+        act_type = "bulk_pause_links" if action == "pause" else "bulk_resume_links"
+        verb = "paused" if action == "pause" else "resumed"
+        _track_api_activity(
+            user_id,
+            act_type,
+            f"Bulk {verb} {len(updated_ids)} link(s) via API v1 (key #{g.api_key_id})",
         )
 
     payload = {
@@ -887,6 +913,11 @@ def update_link(code):
         [row["id"]],
         one=True,
     )
+    _track_api_activity(
+        user_id,
+        "update_link",
+        f"Updated link via API v1: {row['code']} (key #{g.api_key_id})",
+    )
     return jsonify({"link": _serialize_link(updated)}), 200
 
 
@@ -913,6 +944,11 @@ def delete_link(code):
         return problem_response(500, "Failed to delete link")
 
     _cleanup_unused_preview_image(row["preview_image"])
+    _track_api_activity(
+        g.api_user["id"],
+        "delete_link",
+        f"Deleted link via API v1: {code} (key #{g.api_key_id})",
+    )
     return jsonify({"deleted": True, "code": code}), 200
 
 
