@@ -479,20 +479,38 @@ def notifications():
     if not user_tier: 
         user_tier = "free"
     
-    user_notifications = query_db("""
-        SELECT n.* FROM notifications n
+    per_page = 15
+    page = max(1, request.args.get("page", 1, type=int))
+
+    from_where = """
+        FROM notifications n
         LEFT JOIN notification_dismissals d ON n.id = d.notification_id AND d.user_id = ?
-        WHERE (n.target_user_id = ? 
-           OR n.target_group = 'all' 
+        WHERE (n.target_user_id = ?
+           OR n.target_group = 'all'
            OR (n.target_group = ? AND n.target_user_id IS NULL))
            AND d.id IS NULL
-        ORDER BY n.created_at DESC
-    """, [g.user["id"], g.user["id"], user_tier])
+    """
+    params = [g.user["id"], g.user["id"], user_tier]
+
+    total = query_db("SELECT COUNT(*) AS count " + from_where, params, one=True)["count"]
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+
+    user_notifications = query_db(
+        "SELECT n.* " + from_where + " ORDER BY n.created_at DESC, n.id DESC LIMIT ? OFFSET ?",
+        params + [per_page, (page - 1) * per_page],
+    )
     
     # Track notifications view
     track_user_activity(g.user["id"], "view_notifications", "Viewed notification center")
     
-    return render_template("notifications.html", notifications=user_notifications)
+    return render_template(
+        "notifications.html",
+        notifications=user_notifications,
+        total=total,
+        page=page,
+        total_pages=total_pages,
+    )
 
 
 @user_bp.route("/delete-notification/<int:notification_id>", methods=["POST"])
