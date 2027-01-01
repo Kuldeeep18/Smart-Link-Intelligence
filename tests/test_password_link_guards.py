@@ -317,6 +317,16 @@ class PasswordLinkGuardTests(unittest.TestCase):
         self.assertEqual(row["protection_level"], 5)
         self.assertIsNotNone(row["ddos_detected_at"])
 
+    def test_missing_link_get_returns_404(self):
+        resp = self.client.get("/p/unknown123")
+        self.assertEqual(resp.status_code, 404)
+        self.assertNotIn("example.com", resp.headers.get("Location", ""))
+
+    def test_missing_link_post_returns_404(self):
+        resp = self.client.post("/p/unknown123", data={"password": PASSWORD})
+        self.assertEqual(resp.status_code, 404)
+        self.assertNotIn("example.com", resp.headers.get("Location", ""))
+
     def test_evaluate_and_persist_state_preserves_manual_pause(self):
         link_id = self._add_link("pausedpass", state="Paused", manually_paused=1)
         with self.flask_app.app_context():

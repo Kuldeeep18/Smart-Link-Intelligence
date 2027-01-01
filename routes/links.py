@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta, timezone
 from collections import Counter
 from flask import Blueprint, current_app, render_template, request, redirect, url_for, flash, session, abort, g, Response, jsonify
 from werkzeug.security import generate_password_hash, check_password_hash
-from werkzeug.exceptions import BadRequest
+from werkzeug.exceptions import BadRequest, HTTPException
 from werkzeug.utils import secure_filename
 from decorators import login_required, login_or_admin_required
 from database import query_db, execute_db, get_user_preferences, visit_retention_clause
@@ -1341,11 +1341,12 @@ def password_protected(code):
         
         return render_template("password_protected.html", link=link, code=code)
         
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"Error in password_protected route: {e}")
         flash("An error occurred. Please try again.", "danger")
         return redirect(url_for("main.landing"))
-
 
 def _parse_link_id_list(raw_ids):
     """Validate and deduplicate a non-empty list of positive link IDs."""
