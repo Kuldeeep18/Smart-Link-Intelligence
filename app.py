@@ -9,6 +9,7 @@ import os
 import secrets
 import sys
 from flask import Flask, abort, current_app, g, jsonify, render_template, request, session
+from werkzeug.exceptions import HTTPException
 from config import ADMIN_SESSION_KEY, DATABASE, FLASK_CONFIG, USER_SESSION_KEY, validate_secret_key
 from database import ensure_db, close_db, prune_expired_visits, query_db
 from utils import problem_response
@@ -166,6 +167,30 @@ def create_app() -> Flask:
         if request.path.startswith("/api/v1/"):
             return problem_response(500, "Internal server error")
         return render_template("500.html"), 500
+
+    @app.errorhandler(HTTPException)
+    def handle_http_exception(error):
+        """Return RFC 7807 problem+json for unhandled HTTP errors under /api/v1/*."""
+        if not request.path.startswith("/api/v1/"):
+            return error
+        status_code = error.code or 500
+        title = error.name or None
+        detail = (
+            error.description
+            if isinstance(error.description, str) and error.description
+            else (error.name or "HTTP error")
+        )
+        headers = {
+            key: value
+            for key, value in error.get_headers(environ=request.environ)
+            if key.lower() not in {"content-type", "content-length"}
+        }
+        return problem_response(
+            status_code,
+            detail,
+            title=title,
+            headers=headers or None,
+        )
 
    
     # Note: Analytics routes temporarily integrated into other modules

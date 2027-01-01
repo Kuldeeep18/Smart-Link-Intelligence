@@ -1470,3 +1470,86 @@ class ApiV1Tests(unittest.TestCase):
         ):
             self.assertNotEqual(admin_panel.get_activity_badge_color(act_type), "secondary")
             self.assertNotEqual(admin_panel.get_activity_icon(act_type), "circle")
+
+    def test_http_exceptions_return_problem_json_for_api_v1(self):
+        token, _ = self._create_key_via_settings(self.client, self.alice_id, "HTTP Error Key")
+        headers = {"Authorization": f"Bearer {token}"}
+
+        # 405 Method Not Allowed on /api/v1/* returns problem+json and preserves Allow
+        method_resp = self.client.delete("/api/v1/links", headers=headers)
+        self.assertEqual(method_resp.status_code, 405)
+        self.assertEqual(method_resp.mimetype, "application/problem+json")
+        method_body = method_resp.get_json()
+        self.assertEqual(method_body["status"], 405)
+        self.assertEqual(method_body["title"], "Method Not Allowed")
+        self.assertTrue(method_body["detail"])
+        self.assertEqual(method_body["type"], "https://httpstatuses.io/405")
+        self.assertEqual(method_body["instance"], "/api/v1/links")
+        allow_header = method_resp.headers.get("Allow", "")
+        allowed_methods = {m.strip() for m in allow_header.split(",") if m.strip()}
+        self.assertIn("GET", allowed_methods)
+        self.assertIn("POST", allowed_methods)
+
+        # 413 Request Entity Too Large on /api/v1/* returns problem+json
+        orig_max_len = self.flask_app.config.get("MAX_CONTENT_LENGTH")
+        self.flask_app.config["MAX_CONTENT_LENGTH"] = 16
+        try:
+            large_resp = self.client.post(
+                "/api/v1/links",
+                data='{"primary_url":"https://example.com/too-large-payload"}',
+                content_type="application/json",
+                headers=headers,
+            )
+        finally:
+            self.flask_app.config["MAX_CONTENT_LENGTH"] = orig_max_len
+        self.assertEqual(large_resp.status_code, 413)
+        self.assertEqual(large_resp.mimetype, "application/problem+json")
+        large_body = large_resp.get_json()
+        self.assertEqual(large_body["status"], 413)
+        self.assertEqual(large_body["title"], "Request Entity Too Large")
+        self.assertTrue(large_body["detail"])
+        self.assertEqual(large_body["type"], "https://httpstatuses.io/413")
+        self.assertEqual(large_body["instance"], "/api/v1/links")
+
+        # 415 Unsupported Media Type on /api/v1/* returns problem+json
+        # Register the test route on a fresh app before its first request.
+        from flask import abort
+
+        media_app = app_module.create_app()
+        media_app.config["TESTING"] = True
+        media_app.config["CSRF_ENABLED"] = True
+
+        @media_app.route("/api/v1/_test-415", methods=["POST"])
+        def _test_415():
+            abort(415)
+
+        media_resp = media_app.test_client().post(
+            "/api/v1/_test-415",
+            data="plain text",
+            content_type="text/plain",
+            headers=headers,
+        )
+        self.assertEqual(media_resp.status_code, 415)
+        self.assertEqual(media_resp.mimetype, "application/problem+json")
+        media_body = media_resp.get_json()
+        self.assertEqual(media_body["status"], 415)
+        self.assertEqual(media_body["title"], "Unsupported Media Type")
+        self.assertTrue(media_body["detail"])
+        self.assertEqual(media_body["type"], "https://httpstatuses.io/415")
+        self.assertEqual(media_body["instance"], "/api/v1/_test-415")
+
+        # Existing non-Bearer CSRF 403 and 404 contracts remain unchanged
+        csrf_resp = self.client.delete("/api/v1/links")
+        self.assertEqual(csrf_resp.status_code, 403)
+        self.assertEqual(csrf_resp.mimetype, "application/problem+json")
+
+        not_found_resp = self.client.get("/api/v1/does-not-exist", headers=headers)
+        self.assertEqual(not_found_resp.status_code, 404)
+        self.assertEqual(not_found_resp.mimetype, "application/problem+json")
+        self.assertEqual(not_found_resp.get_json()["detail"], "Endpoint not found")
+
+        # Non-API HTTPException preserves Werkzeug HTML response and Allow header
+        html_405 = self.client.get("/toggle-link/1")
+        self.assertEqual(html_405.status_code, 405)
+        self.assertEqual(html_405.mimetype, "text/html")
+        self.assertIn("POST", html_405.headers.get("Allow", ""))
