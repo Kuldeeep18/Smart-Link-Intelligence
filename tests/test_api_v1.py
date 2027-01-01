@@ -1360,3 +1360,113 @@ class ApiV1Tests(unittest.TestCase):
         del_shared_2 = self.client.delete("/api/v1/links/prev_shared_2", headers=headers)
         self.assertEqual(del_shared_2.status_code, 200)
         self.assertFalse(os.path.exists(shared_path))
+
+    def test_api_key_and_v1_mutations_record_audit_logs_without_secrets(self):
+        raw_token, csrf = self._create_key_via_settings(self.client, self.alice_id, "Audit Key")
+        key_prefix = raw_token[:12]
+        headers = {"Authorization": f"Bearer {raw_token}"}
+
+        # Failed mutation should not record an audit row
+        bad = self.client.post(
+            "/api/v1/links",
+            json={"primary_url": "javascript:alert(1)"},
+            headers=headers,
+        )
+        self.assertEqual(bad.status_code, 400)
+
+        # POST /api/v1/links
+        c1 = self.client.post(
+            "/api/v1/links",
+            json={"primary_url": "https://example.com/a", "code": "audit_a"},
+            headers=headers,
+        )
+        self.assertEqual(c1.status_code, 201)
+        c2 = self.client.post(
+            "/api/v1/links",
+            json={"primary_url": "https://example.com/b", "code": "audit_b"},
+            headers=headers,
+        )
+        self.assertEqual(c2.status_code, 201)
+
+        # PATCH /api/v1/links/<code>
+        patched = self.client.patch(
+            "/api/v1/links/audit_a",
+            json={"state": "Paused"},
+            headers=headers,
+        )
+        self.assertEqual(patched.status_code, 200)
+
+        # POST /api/v1/links/bulk (pause, resume, delete)
+        bulk_pause = self.client.post(
+            "/api/v1/links/bulk",
+            json={"action": "pause", "codes": ["audit_a", "audit_b"]},
+            headers=headers,
+        )
+        self.assertEqual(bulk_pause.status_code, 200)
+        bulk_resume = self.client.post(
+            "/api/v1/links/bulk",
+            json={"action": "resume", "codes": ["audit_b"]},
+            headers=headers,
+        )
+        self.assertEqual(bulk_resume.status_code, 200)
+        bulk_del = self.client.post(
+            "/api/v1/links/bulk",
+            json={"action": "delete", "codes": ["audit_b"]},
+            headers=headers,
+        )
+        self.assertEqual(bulk_del.status_code, 200)
+
+        # DELETE /api/v1/links/<code>
+        deleted = self.client.delete("/api/v1/links/audit_a", headers=headers)
+        self.assertEqual(deleted.status_code, 200)
+
+        # Revoke API key
+        conn = sqlite3.connect(self.db_path)
+        key_id = conn.execute(
+            "SELECT id FROM api_keys WHERE user_id = ?", (self.alice_id,)
+        ).fetchone()[0]
+        conn.close()
+        revoke = self.client.post(
+            f"/settings/api-keys/{key_id}/revoke",
+            data={"csrf_token": csrf},
+            follow_redirects=True,
+        )
+        self.assertEqual(revoke.status_code, 200)
+
+        # Inspect recorded user_activity rows
+        conn = sqlite3.connect(self.db_path)
+        rows = conn.execute(
+            "SELECT activity_type, details FROM user_activity WHERE user_id = ? ORDER BY id ASC",
+            (self.alice_id,),
+        ).fetchall()
+        conn.close()
+
+        types = [r[0] for r in rows]
+        details_all = "\n".join(r[1] or "" for r in rows)
+        for expected in (
+            "create_api_key",
+            "create_link",
+            "update_link",
+            "bulk_pause_links",
+            "bulk_resume_links",
+            "bulk_delete_links",
+            "delete_link",
+            "revoke_api_key",
+        ):
+            self.assertIn(expected, types)
+        self.assertEqual(types.count("create_link"), 2)
+        self.assertIn("Audit Key", details_all)
+        self.assertIn(key_prefix, details_all)
+        self.assertNotIn(raw_token, details_all)
+
+        # Verify badge/icon mappings exist for all new activity types
+        for act_type in (
+            "create_api_key",
+            "revoke_api_key",
+            "update_link",
+            "bulk_pause_links",
+            "bulk_resume_links",
+            "bulk_delete_links",
+        ):
+            self.assertNotEqual(admin_panel.get_activity_badge_color(act_type), "secondary")
+            self.assertNotEqual(admin_panel.get_activity_icon(act_type), "circle")
