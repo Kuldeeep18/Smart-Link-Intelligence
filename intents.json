@@ -337,8 +337,8 @@
         "export data"
       ],
       "responses": [
-        "You can export your visitor analytics as a CSV file from any link analytics page, including timestamps, geographic data, device/browser details, and behavior classification.",
-        "CSV export is available on each link analytics page so you can download detailed visitor logs for offline analysis."
+        "You can download visitor logs from the link analytics page in CSV or Excel format.",
+        "Open the analytics page for a link to export its visitor logs as CSV or Excel for offline analysis."
       ]
     },
     {
@@ -442,8 +442,8 @@
         "privacy data"
       ],
       "responses": [
-        "Analytics and visit records (including visitor IP addresses, user-agent, location, and behavior classification) are stored while your links and account remain active. Deleting a link removes its visits and DDoS events, and deleting your account in Settings removes your account and data.",
-        "Visit logs and IP addresses are stored for analytics and DDoS protection while your links are active. Configurable retention windows are not available in Settings; you can delete individual links or delete your entire account in Settings."
+        "In Settings, you can choose an analytics retention preference of 30, 90, or 365 days, or Forever.",
+        "Settings lets you save your preferred analytics retention window: 30 days, 90 days, 365 days, or Forever."
       ]
     },
     {
@@ -517,7 +517,7 @@
         "does password expire"
       ],
       "responses": [
-        "� BYES! Password protection requires the password EVERY SINGLE TIME the link is accessed for maximum security. We don't store password verification in sessions or cookies. This means even if someone copies your link and shares it, each person needs the password every time they visit - providing ultimate protection for sensitive content!",
+        "Yes! Password protection requires the password EVERY SINGLE TIME the link is accessed for maximum security. We don't store password verification in sessions or cookies. This means even if someone copies your link and shares it, each person needs the password every time they visit - providing ultimate protection for sensitive content!",
         "Our password protection is designed for maximum security - the password is required every time, from every device, in every session. No exceptions! This ensures that even if your link gets shared or copied, unauthorized users cannot access your content without knowing the password each time."
       ]
     },
@@ -580,7 +580,7 @@
         "recover password"
       ],
       "responses": [
-        "Email-based password reset for forgotten passwords is not available yet. If you are logged in, you can change your password from Settings."
+        "Select Forgot Password on the login page, enter your email address, and follow the reset link. The link expires after 1 hour."
       ]
     }
   ]
