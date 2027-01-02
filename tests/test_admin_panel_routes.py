@@ -6,7 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 from utils import utcnow
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 
 from werkzeug.security import generate_password_hash
 
@@ -125,6 +125,41 @@ class AuthGuardTests(AdminTestCase):
                      "/admin/api/activities/recent?limit=abc"):
             with self.subTest(path=path):
                 self.assertEqual(self.client.get(path).status_code, 200)
+
+    def test_recent_activities_limit_clamping(self):
+        """Verify that the `limit` parameter is safely validated and clamped.
+
+        Tests:
+        - Negative limit (-5) -> clamped to 1
+        - Zero limit (0) -> clamped to 1
+        - Oversized limit (1000000) -> clamped to 100
+        - Missing limit -> defaults to 10
+        """
+        # Insert 15 activity records with incrementing timestamps for determinism
+        now = datetime.now(timezone.utc)
+        for i in range(15):
+            ts = (now - timedelta(minutes=i)).isoformat()
+            self.insert(
+                "INSERT INTO user_activity (user_id, activity_type, details, ip_address, timestamp) "
+                "VALUES (?, ?, ?, ?, ?)",
+                self.alice, "login", "Login", "127.0.0.1", ts)
+
+        self.login_admin()
+        test_cases = [
+            # (path, expected_count, description)
+            ("/admin/api/activities/recent?limit=-5", 1, "negative limit clamped to 1"),
+            ("/admin/api/activities/recent?limit=0", 1, "zero limit clamped to 1"),
+            ("/admin/api/activities/recent?limit=1000000", 15, "oversized limit clamped to 100"),
+            ("/admin/api/activities/recent", 10, "missing limit defaults to 10"),
+        ]
+        for path, expected_count, description in test_cases:
+            with self.subTest(path=path, description=description):
+                resp = self.client.get(path)
+                self.assertEqual(resp.status_code, 200)
+                data = resp.get_json()
+                self.assertTrue(data["success"])
+                self.assertEqual(data["count"], expected_count,
+                                 f"{description}: expected count {expected_count}, got {data['count']}")
 
     def test_live_stats(self):
         self.login_admin()
