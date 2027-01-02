@@ -61,7 +61,20 @@ class ChatbotTests(unittest.TestCase):
         self.assertIn("7 days", self.bot.get_response("What happens when my link expires?"))
         self.assertIn("dashboard", self.bot.get_response("How do I edit a link?").lower())
         self.assertIn("Show QR", self.bot.get_response("How do I generate a QR code?"))
-        self.assertIn("not available yet", self.bot.get_response("I forgot my password").lower())
+        self.assertIn("1 hour", self.bot.get_response("I forgot my password").lower())
+
+    def test_updated_chatbot_intent_responses(self):
+        intents = {i["tag"]: i["responses"] for i in self.bot.intents}
+        expected = {"forgot_password": ("email", "reset link", "1 hour"), "faq_data_retention": ("settings", "30", "90", "365", "forever"), "faq_analytics_export": ("csv", "excel")}
+        for tag, words in expected.items():
+            self.assertTrue(intents[tag])
+            for response in intents[tag]:
+                for word in words:
+                    self.assertIn(word, response.lower())
+        for response in intents["faq_password_every_time"]:
+            self.assertNotIn("byes!", response.lower())
+        with open(os.path.join(os.path.dirname(app_module.__file__), "intents.json"), encoding="utf-8") as f:
+            self.assertNotIn(chr(65533), f.read())
 
     def test_chat_endpoint_validates_payload(self):
         for payload in ({"message": 123}, {"message": "   "}, {}, None):
