@@ -571,7 +571,7 @@ def process_upgrade():
 
     # Reject invalid subscription plans.
     if target_tier not in ("elite", "elite_pro"):
-        flash("Invalid subscription plan selected. Please try again.", "error")
+        flash("Invalid subscription plan selected. Please try again.", "danger")
         return redirect(url_for("user.upgrade"))
 
     # Set timezone-aware UTC expiry (30 days).
