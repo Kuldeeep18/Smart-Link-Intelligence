@@ -283,9 +283,7 @@ def create():
     # Import here to avoid circular imports
     from admin_panel import track_user_activity
     
-    print("Create route called")  # Debug
     data = {k: (request.form.get(k) or "").strip() for k in request.form.keys()}
-    print(f"Form data: {data}")  # Debug
 
     # Validate the original values before stripping whitespace or applying tier restrictions.
     for field, label in (

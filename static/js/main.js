@@ -183,7 +183,6 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     const data = window.analyticsData;
-    console.log('Analytics data loaded:', data);
 
     // Helper function to show insufficient data message
     function showInsufficientDataMessage(canvasElement) {
@@ -444,7 +443,6 @@ document.addEventListener('DOMContentLoaded', function () {
     const worldMap = document.getElementById('worldMap');
     if (worldMap) {
         const regionData = data.region || [];
-        console.log('Updating World Map with data:', regionData);
 
         // Map backend continent names to SVG IDs
         const continentMap = {
@@ -547,7 +545,6 @@ document.addEventListener('DOMContentLoaded', function () {
     if (ispCtx) {
         try {
             const ispData = data.isp || [];
-            console.log('Rendering ISP Chart with data:', ispData);
 
             const labels = ispData.length > 0
                 ? ispData.map(i => i.provider || 'Other/Unknown')
