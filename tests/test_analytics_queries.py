@@ -1,5 +1,6 @@
 """Regression checks for analytics template data and SQL statement counts."""
 
+import re
 import sqlite3
 import tempfile
 import unittest
@@ -9,7 +10,45 @@ from unittest.mock import Mock, patch
 from flask import Flask, g
 
 import database
+from config import USER_SESSION_KEY
 from routes import links
+
+
+def test_engagement_date_badge(client):
+    with client.application.app_context():
+        db = database.get_db()
+        user_id = db.execute(
+            "INSERT INTO users (username, email, password_hash) VALUES (?, ?, ?)",
+            ("badgeuser", "badge@example.com", "test-hash"),
+        ).lastrowid
+        db.execute(
+            "INSERT INTO links (user_id, code, primary_url, created_at) "
+            "VALUES (?, ?, ?, datetime('now'))",
+            (user_id, "badge1", "https://example.com"),
+        )
+        db.commit()
+
+    with client.session_transaction() as session:
+        session[USER_SESSION_KEY] = user_id
+        session["username"] = "badgeuser"
+
+    cases = [
+        ("", "All Retained Dates"),
+        ("?days=7", "Last 7 Days"),
+        ("?days=30", "Last 30 Days"),
+        ("?days=90", "Last 90 Days"),
+        ("?start=2025-01-02&end=2025-01-03", "2025-01-02 to 2025-01-03"),
+    ]
+    for query, expected in cases:
+        response = client.get("/links/badge1" + query)
+        assert response.status_code == 200
+        # The date filter buttons elsewhere on the page can contain the same text.
+        badge = re.search(
+            r"Engagement Trends \(Daily\)</h4>\s*<span\b[^>]*>([^<]+)</span>",
+            response.get_data(as_text=True),
+        )
+        assert badge is not None, query
+        assert badge.group(1).strip() == expected, query
 
 
 class AnalyticsQueries(unittest.TestCase):

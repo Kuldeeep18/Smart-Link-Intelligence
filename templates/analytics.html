@@ -632,7 +632,15 @@
             <div class="card-body">
               <div class="d-flex justify-content-between align-items-center mb-3">
                 <h4 class="h6 fw-bold mb-0">Engagement Trends (Daily)</h4>
-                <span class="badge bg-info bg-opacity-10 text-info">Last 7 Days</span>
+                <span class="badge bg-info bg-opacity-10 text-info">
+                  {% if date_args.get('days') %}
+                    Last {{ date_args.days }} Days
+                  {% elif date_args.get('start') and date_args.get('end') %}
+                    {{ date_args.start }} to {{ date_args.end }}
+                  {% else %}
+                    All Retained Dates
+                  {% endif %}
+                </span>
               </div>
               <div style="height: 300px;">
                 <canvas id="dailyEngagementChart"></canvas>
