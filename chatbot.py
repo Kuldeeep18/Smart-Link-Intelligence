@@ -26,7 +26,7 @@ class ChatBot:
                     for intent in self.intents:
                         intent['_compiled_patterns'] = [
                             (
-                                re.compile(r'\b' + re.escape(p.lower()) + r'\b'),
+                                self._compile_pattern(p.lower()),
                                 p.lower(),
                                 len(p.split()),
                             )
@@ -37,6 +37,14 @@ class ChatBot:
         except Exception as e:
             print(f"Error loading intents: {e}")
             self.intents = []
+
+    @staticmethod
+    def _compile_pattern(pattern):
+        """Compiles a pattern, adding word boundaries only on word-character edges."""
+        escaped = re.escape(pattern)
+        start = r'\b' if re.match(r'\w', pattern) else r'(?<!\w)'
+        end = r'\b' if re.search(r'\w$', pattern) else r'(?!\w)'
+        return re.compile(start + escaped + end)
 
     def get_response(self, message):
         """
