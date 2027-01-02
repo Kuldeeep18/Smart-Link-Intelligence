@@ -26,7 +26,6 @@ from routes.user import user_bp
 from routes.ads import ads_bp
 from utils import check_links_health, get_effective_tier
 from routes.api import api_bp
-# Note: Analytics routes temporarily integrated into other modules due to file system issues
 
 
 def create_app() -> Flask:
@@ -193,8 +192,6 @@ def create_app() -> Flask:
             headers=headers or None,
         )
 
-   
-    # Note: Analytics routes temporarily integrated into other modules
     
     @app.context_processor
     def inject_global_data():

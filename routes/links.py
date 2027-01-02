@@ -2128,7 +2128,6 @@ def update_link():
         print(f"Error updating link: {e}")
         return jsonify({"success": False, "message": "An error occurred while updating the link"}), 500
 
-# Analytics routes (temporarily placed here due to file system issues)
 def _compute_week_trend(current_count, previous_count):
     """Compute 7-day vs prior 7-day percentage delta for analytics metric cards."""
     if previous_count <= 0:
