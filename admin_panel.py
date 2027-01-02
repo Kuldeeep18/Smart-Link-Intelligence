@@ -464,10 +464,11 @@ def live_stats():
             'stats': stats,
             'timestamp': utcnow().isoformat()
         })
-    except Exception as e:
+    except Exception:
+        current_app.logger.exception("Error fetching live stats")
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': 'Internal server error'
         }), 500
 
 @admin_bp.route('/api/activities/recent')
@@ -491,10 +492,11 @@ def recent_activities_api():
             'activities': [dict(row) for row in activities],
             'count': len(activities)
         })
-    except Exception as e:
+    except Exception:
+        current_app.logger.exception("Error fetching recent activities")
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': 'Internal server error'
         }), 500
 
 @admin_bp.route('/api/revenue/live')
@@ -535,10 +537,11 @@ def live_revenue():
                 'impressions_today': impressions_today
             }
         })
-    except Exception as e:
+    except Exception:
+        current_app.logger.exception("Error fetching live revenue")
         return jsonify({
             'success': False,
-            'error': str(e)
+            'error': 'Internal server error'
         }), 500
 
 
@@ -702,8 +705,9 @@ def delete_user(user_id):
         log_admin_activity("delete_user", "user", user_id, f"Deleted user: {user['username']}")
         
         return jsonify({"success": True, "message": f"User '{user['username']}' deleted successfully"})
-    except Exception as e:
-        return jsonify({"success": False, "message": f"Error deleting user: {str(e)}"}), 500
+    except Exception:
+        current_app.logger.exception("Error deleting user %s", user_id)
+        return jsonify({"success": False, "message": "Failed to delete user"}), 500
 
 @admin_bp.route('/users/<int:user_id>/toggle-premium', methods=['POST'])
 @admin_required
@@ -1525,8 +1529,9 @@ def respond_to_feedback(feedback_id):
         
         return jsonify({"success": True, "message": "Response sent successfully"})
         
-    except Exception as e:
-        return jsonify({"success": False, "message": f"Error sending response: {str(e)}"}), 500
+    except Exception:
+        current_app.logger.exception("Error sending response for feedback %s", feedback_id)
+        return jsonify({"success": False, "message": "Failed to send response"}), 500
 
 
 @admin_bp.route('/feedbacks/<int:feedback_id>/status', methods=['POST'])
@@ -1547,8 +1552,9 @@ def update_feedback_status(feedback_id):
         
         return jsonify({"success": True, "message": f"Status updated to {new_status}"})
         
-    except Exception as e:
-        return jsonify({"success": False, "message": f"Error updating status: {str(e)}"}), 500
+    except Exception:
+        current_app.logger.exception("Error updating status for feedback %s", feedback_id)
+        return jsonify({"success": False, "message": "Failed to update status"}), 500
 
 
 @admin_bp.route('/feedbacks/<int:feedback_id>/delete', methods=['POST'])
@@ -1565,8 +1571,9 @@ def delete_feedback(feedback_id):
         
         return jsonify({"success": True, "message": "Feedback deleted successfully"})
         
-    except Exception as e:
-        return jsonify({"success": False, "message": f"Error deleting feedback: {str(e)}"}), 500
+    except Exception:
+        current_app.logger.exception("Error deleting feedback %s", feedback_id)
+        return jsonify({"success": False, "message": "Failed to delete feedback"}), 500
 
 
 @admin_bp.route('/maintenance', methods=['GET', 'POST'])
