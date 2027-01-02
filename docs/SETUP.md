@@ -1,8 +1,8 @@
 # Local Setup
 
 This guide takes a fresh clone from zero to a running local app on Linux,
-macOS, or Windows. It also explains database initialization and the default
-admin account.
+macOS, or Windows. It also explains database initialization and admin account
+setup.
 
 ## Prerequisites
 
@@ -115,8 +115,8 @@ Do not commit `.env`.
 
 There is no separate migration command in this repository. The application
 calls `ensure_db()` and `ensure_admin_tables()` during startup, which creates
-missing tables and columns and inserts the default admin account when
-`admin_users` is empty.
+missing tables and columns, and seeds an admin row only when admin credentials
+are explicitly configured (see section 7).
 
 To initialize the database before starting the server, run:
 
@@ -161,23 +161,33 @@ py app.py
 Open <http://localhost:5000>. The server listens on all interfaces and uses
 port `5000`.
 
-## 7. Initialize or log in to the admin account
+## 7. Configure and log in to the admin account
 
-On a fresh database, startup creates an admin account with:
+There is no hardcoded default admin password. `admin_panel.py` reads
+`ADMIN_PASSWORD` or `ADMIN_PASSWORD_HASH` from `.env` (or the process
+environment) and seeds **zero** admin accounts when neither is set.
 
-- Username: `admin`
-- Password: `admin123`
+Set one of these in `.env` before starting the app:
 
-Open <http://localhost:5000/admin/login>, enter `admin123`, and sign in.
+```dotenv
+# Option A: plaintext password (hashed on startup when seeding admin_users)
+ADMIN_PASSWORD=change-me-to-a-strong-password
 
-The password is a development fallback hardcoded in `admin_panel.py`. It is
-not read from `ADMIN_PASSWORD`, and the app does not currently provide a
-command to change it. Use this account only for local development.
+# Option B: a pre-generated Werkzeug password hash (takes precedence over ADMIN_PASSWORD)
+# ADMIN_PASSWORD_HASH=scrypt:32768:8:1$...
+```
 
-If `admin_users` already contains a row, startup does not replace it. A
-bundled or existing `smart_links.db` may already have an admin row. To start
-from a clean admin account, point `SMARTLINK_DB` at a new database file as
-described above and restart the app.
+`ADMIN_PASSWORD_HASH` wins if both are set. When `admin_users` is empty and
+one of the two is configured, startup inserts an admin row with username
+`admin` and the hashed password. If `admin_users` already contains a row,
+startup does not replace it; to start from a clean admin account, point
+`SMARTLINK_DB` at a new database file as described above and restart the app.
+
+Open <http://localhost:5000/admin/login>, enter the password you configured,
+and sign in. If neither variable is set, the login page shows
+"Admin authentication is not configured. Set ADMIN_PASSWORD or
+ADMIN_PASSWORD_HASH." Use a strong, unique password in any shared or deployed
+environment.
 
 ## Environment variables
 
@@ -243,8 +253,45 @@ Replace `<ACTION>` with `LOGIN`, `ADMIN_LOGIN`, `SIGNUP`,
 The defaults are `5` requests per `60` seconds for `LOGIN`, and `5` requests
 per `300` seconds for every other action.
 
-Rate-limit counters are stored in each worker process. With multiple workers,
-each process has its own counters.
+Rate-limit counters for auth and DDoS protection use a shared store selected
+by `RATE_LIMIT_BACKEND` (see below), so they are shared across workers with
+the `sqlite` or `redis` backend. API-key rate-limit counters remain per-process
+in memory.
+
+### Shared rate-limit storage variables
+
+`AuthRateLimiter` and `DDoSProtection` share one backend so multiple workers
+enforce the same limits:
+
+| Variable | Default | Description |
+|---|---|---|
+| `RATE_LIMIT_BACKEND` | `sqlite` | Shared store for auth/DDoS limits: `sqlite` (WAL table in `SMARTLINK_DB`, shared across workers), `redis` (atomic Lua-backed sorted sets; needs `pip install redis`), or `memory` (bounded per-process LRU cache, for isolated tests). |
+| `RATE_LIMIT_STORAGE_URL` | unset | Redis URL used when `RATE_LIMIT_BACKEND=redis`. Takes precedence over `REDIS_URL`. |
+| `REDIS_URL` | unset | Fallback Redis URL when `RATE_LIMIT_STORAGE_URL` is unset. |
+
+With `RATE_LIMIT_BACKEND=redis`, either `RATE_LIMIT_STORAGE_URL` or `REDIS_URL`
+must be set, for example `redis://localhost:6379/0`.
+
+### API key rate-limit variables
+
+Authenticated API requests are limited per API key with an in-memory sliding
+window (default `60` requests per `60` seconds). These counters are per
+worker process:
+
+| Variable | Default | Description |
+|---|---|---|
+| `API_RATE_LIMIT_ENABLED` | `1` | Set to `0` to disable API-key rate limiting. |
+| `API_RATE_LIMIT_BYPASS` | `0` | Set to `1` to bypass API-key rate limiting. |
+| `API_RATE_LIMIT_MAX` | `60` | Maximum requests allowed per API key in the window. |
+| `API_RATE_LIMIT_WINDOW` | `60` | Window length in seconds. |
+| `API_RATE_LIMIT_MAX_KEYS` | `10000` | Maximum in-memory sliding-window buckets per worker process (minimum `10`). |
+
+### Destination URL safety (SSRF) variables
+
+| Variable | Default | Description |
+|---|---|---|
+| `ALLOW_PRIVATE_LINK_TARGETS` | `0` | Set to `1` only in local development/testing to permit loopback/private destination URLs. |
+| `BLOCKED_DESTINATION_DOMAINS` | unset | Comma-separated domains blocked as link destinations (matches exact domain and subdomains). |
 
 ### Names that are not environment variables in this app
 
@@ -255,8 +302,27 @@ does not read them:
 |---|---|
 | `SECRET_KEY` | Not read. Use `FLASK_SECRET`; the fallback is `dev-secret-change-me`. |
 | `DATABASE_URL` | Not read. Use `SMARTLINK_DB`; the default is `<repo>/smart_links.db`. |
-| `ADMIN_PASSWORD` | Not read. The local development admin password is hardcoded as `admin123`. |
 | `MAX_CLICKS` | Not read. A link's click cap is stored in the `links.max_clicks` database column and configured per link. |
+
+### Flask CLI maintenance commands
+
+Run these from the repository root with the virtual environment active, using
+`FLASK_APP=app` (or `python -m flask` / `py -m flask`):
+
+```bash
+# Delete visits older than each owner's retention preference
+python -m flask prune-visits
+python -m flask prune-visits --user-id 12
+
+# Probe destination URLs with SSRF safeguards and update link health status
+python -m flask check-links
+python -m flask check-links --user-id 12 --link-id 34 --timeout 5.0
+```
+
+`--user-id` and `--link-id` accept positive integers and fail with an error if
+the user or link does not exist. `--timeout` accepts values from `0.5` to
+`30.0` seconds and defaults to `5.0`. On Windows, use `py -m flask` instead of
+`python -m flask`.
 
 ## Troubleshooting
 
@@ -289,7 +355,9 @@ Do not delete `smart_links.db` unless you have backed up any local data.
 
 ### Admin login fails
 
-For a fresh database, use username `admin` and password `admin123`. If the
-database already contains an admin row, the startup initializer does not
-replace its password. Point `SMARTLINK_DB` at a new database file to create a
-fresh local admin account.
+Set `ADMIN_PASSWORD` or `ADMIN_PASSWORD_HASH` in `.env` and restart the app.
+Startup seeds an `admin` user only when `admin_users` is empty and one of
+those variables is configured; if the database already contains an admin row,
+its password is not replaced. Check that the password you enter matches the
+configured value, and point `SMARTLINK_DB` at a new database file if you need
+to reseed the admin account from scratch.
