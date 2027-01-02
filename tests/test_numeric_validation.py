@@ -120,3 +120,46 @@ class NumericValidationTests(unittest.TestCase):
             ).status_code,
             200,
         )
+
+    def test_behavior_rule_upper_bounds(self):
+        self._login_user()
+        valid = {
+            "rule_name": "x" * 100,
+            "returning_window_hours": "168",
+            "interested_threshold": "100",
+            "engaged_threshold": "500",
+        }
+        self.client.post("/behavior-rules/create", data=valid)
+        conn = sqlite3.connect(self.db_path)
+        self.addCleanup(conn.close)
+        query = ("SELECT id, rule_name, returning_window_hours, interested_threshold, "
+                 "engaged_threshold FROM behavior_rules WHERE user_id = ?")
+        original = conn.execute(query, (self.user_id,)).fetchall()
+        self.assertEqual([row[1:] for row in original], [("x" * 100, 168, 100, 500)])
+        rule_id = original[0][0]
+        for action in ("create", f"update/{rule_id}"):
+            for field, value in (
+                ("rule_name", "x" * 101),
+                ("returning_window_hours", "169"),
+                ("interested_threshold", "101"),
+                ("engaged_threshold", "501"),
+            ):
+                with self.subTest(action=action, field=field):
+                    with self.client.session_transaction() as sess:
+                        sess.pop("_flashes", None)
+                    response = self.client.post(f"/behavior-rules/{action}", data={**valid, field: value})
+                    self.assertEqual(response.status_code, 302)
+                    with self.client.session_transaction() as sess:
+                        self.assertTrue(any(category == "danger" and text for category, text in sess.get("_flashes", [])))
+                    self.assertEqual(conn.execute(query, (self.user_id,)).fetchall(), original)
+
+    def test_admin_routes_handle_oversized_numbers(self):
+        self._login_admin()
+        for path in (
+            "/admin/analytics?days=999999999",
+            "/admin/users?page=999999999999999999999",
+            "/admin/users?search=alice&page=999999999999999999999",
+            "/admin/activity?page=999999999999999999999",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 200)

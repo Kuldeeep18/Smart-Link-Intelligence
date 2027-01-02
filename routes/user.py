@@ -647,6 +647,10 @@ def _parse_behavior_rule_form():
         flash("Rule name is required", "danger")
         return None
 
+    if len(rule_name) > 100:
+        flash("Rule name cannot exceed 100 characters", "danger")
+        return None
+
     try:
         returning_window_hours = int(request.form.get("returning_window_hours", 48))
         interested_threshold = int(request.form.get("interested_threshold", 2))
@@ -657,6 +661,16 @@ def _parse_behavior_rule_form():
 
     if returning_window_hours < 1 or interested_threshold < 1 or engaged_threshold < 1:
         flash("Window hours and thresholds must be at least 1", "danger")
+        return None
+
+    if returning_window_hours > 168:
+        flash("Returning window cannot exceed 168 hours", "danger")
+        return None
+    if interested_threshold > 100:
+        flash("Interested threshold cannot exceed 100", "danger")
+        return None
+    if engaged_threshold > 500:
+        flash("Engaged threshold cannot exceed 500", "danger")
         return None
 
     if engaged_threshold <= interested_threshold:
