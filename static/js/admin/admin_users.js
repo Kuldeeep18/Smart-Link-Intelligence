@@ -44,3 +44,14 @@ function togglePremium(userId, username, currentStatus) {
             });
     }
 }
+
+document.addEventListener('click', function (event) {
+    const button = event.target.closest('[data-action]');
+    if (!button) return;
+    const { action, userId, username, isPremium } = button.dataset;
+    if (action === 'delete-user') {
+        deleteUser(userId, username);
+    } else if (action === 'toggle-premium') {
+        togglePremium(userId, username, isPremium === 'true');
+    }
+});

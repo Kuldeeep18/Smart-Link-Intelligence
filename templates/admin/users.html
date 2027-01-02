@@ -95,8 +95,8 @@
                                     <i class="fas fa-eye"></i>
                                 </a>
 
-                                <button class="btn btn-outline-danger"
-                                    onclick="deleteUser({{ user.id }}, '{{ user.username }}')" title="Delete User">
+                                <button type="button" class="btn btn-outline-danger" data-action="delete-user"
+                                    data-user-id="{{ user.id }}" data-username="{{ user.username or '' }}" title="Delete User">
                                     <i class="fas fa-trash"></i>
                                 </button>
                             </div>

@@ -65,13 +65,15 @@
             </div>
             <div class="card-body">
                 <div class="d-grid gap-2">
-                    <button class="btn btn-warning"
-                        onclick="togglePremium({{ user.id }}, '{{ user.username }}', {{ 1 if user.is_effective_premium else 0 }})">
+                    <button type="button" class="btn btn-warning" data-action="toggle-premium"
+                        data-user-id="{{ user.id }}" data-username="{{ user.username or '' }}"
+                        data-is-premium="{{ 'true' if user.is_effective_premium else 'false' }}">
                         <i class="fas fa-crown"></i>
                         {{ 'Remove Premium' if user.is_effective_premium else 'Grant Premium' }}
                     </button>
 
-                    <button class="btn btn-danger" onclick="deleteUser({{ user.id }}, '{{ user.username }}')">
+                    <button type="button" class="btn btn-danger" data-action="delete-user"
+                        data-user-id="{{ user.id }}" data-username="{{ user.username or '' }}">
                         <i class="fas fa-trash"></i> Delete User
                     </button>
                 </div>
@@ -198,10 +200,10 @@
                                     <small class="text-muted">Position: {{ ad.grid_position }}</small>
                                     {% if ad.user_id == user.id %}
                                     <div class="btn-group btn-group-sm">
-                                        <button type="button" class="btn btn-outline-warning" onclick="toggleAd({{ ad.id }})" aria-label="Toggle ad status">
+                                        <button type="button" class="btn btn-outline-warning" data-action="toggle-ad" data-ad-id="{{ ad.id }}" aria-label="Toggle ad status">
                                             <i class="fas fa-toggle-{{ 'on' if ad.is_active else 'off' }}" aria-hidden="true"></i>
                                         </button>
-                                        <button type="button" class="btn btn-outline-danger" onclick="deleteAd({{ ad.id }})" aria-label="Delete ad">
+                                        <button type="button" class="btn btn-outline-danger" data-action="delete-ad" data-ad-id="{{ ad.id }}" aria-label="Delete ad">
                                             <i class="fas fa-trash" aria-hidden="true"></i>
                                         </button>
                                     </div>

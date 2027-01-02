@@ -49,7 +49,7 @@
 
     <!-- User Selection -->
     <div class="col-lg-8">
-        <form method="POST" id="userSelectionForm">
+        <form method="POST" id="userSelectionForm" data-assigned-count="{{ assigned_count or 0 }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="card">
                 <div class="card-header d-flex justify-content-between align-items-center">
@@ -284,13 +284,15 @@
         }
     });
 
-    // Form validation
+    // Saving with nobody selected clears every assignment, so confirm that first.
     document.getElementById('userSelectionForm').addEventListener('submit', function (e) {
         const checkedBoxes = document.querySelectorAll('input[name="user_ids"]:checked');
-        if (checkedBoxes.length === 0) {
-            e.preventDefault();
-            showToast('Please select at least one user to display this ad to.', 'error');
-            return false;
+        const assignedCount = Number(this.dataset.assignedCount) || 0;
+        if (checkedBoxes.length === 0 && assignedCount > 0) {
+            const users = assignedCount === 1 ? '1 user' : `${assignedCount} users`;
+            if (!confirm(`Remove this ad's display assignment for ${users}?`)) {
+                e.preventDefault();
+            }
         }
     });
 

@@ -119,3 +119,23 @@ function deleteAd(adId) {
             });
     }
 }
+
+document.addEventListener('click', function (event) {
+    const button = event.target.closest('[data-action]');
+    if (!button) return;
+    const { action, userId, username, isPremium, adId } = button.dataset;
+    switch (action) {
+        case 'delete-user':
+            deleteUser(userId, username);
+            break;
+        case 'toggle-premium':
+            togglePremium(userId, username, isPremium === 'true');
+            break;
+        case 'toggle-ad':
+            toggleAd(adId);
+            break;
+        case 'delete-ad':
+            deleteAd(adId);
+            break;
+    }
+});
